@@ -119,3 +119,13 @@ pnpm lint
 ## 示例对话模板（可直接粘给 Copilot）
 
 "仓库是一个基于 Next.js + TypeScript 的音乐播放聚合前端，文件结构见 `app/`、`components/`、`lib/`、`hooks/`。请在 `components/player/` 下创建 `MiniPlayer.tsx`，使用 `useAudioPlayer` hook，类型安全，Tailwind 样式，包含必要的单元测试样例。不要修改 `lx-env-simulator/`。"
+
+<!-- BEGIN:nextjs-agent-rules -->
+
+## This is NOT the Next.js you know
+
+This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` (resolved from this file's directory; in monorepos the `next` package may not be visible from the repo root) before writing any code. Heed deprecation notices.
+
+This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
+
+<!-- END:nextjs-agent-rules -->
