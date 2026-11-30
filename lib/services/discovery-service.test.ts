@@ -76,7 +76,7 @@ describe('getRecommendedPlaylistDetail', () => {
     })
   })
 
-  it('网易云歌单详情通过 Linux API 取得完整曲目 ID，再补全被截断的歌曲详情', async () => {
+  it('网易云歌单详情通过 EAPI 取得完整曲目 ID，再补全被截断的歌曲详情', async () => {
     const song = (id: number) => ({ id, name: `测试歌曲${id}`, ar: [{ name: '测试歌手' }], al: { id, name: '测试专辑' } })
     const fetchMock = vi.fn()
       .mockResolvedValueOnce({
@@ -95,7 +95,11 @@ describe('getRecommendedPlaylistDetail', () => {
     const detail = await getRecommendedPlaylistDetail('wy', 'wy-playlist')
 
     expect(detail?.tracks).toHaveLength(2)
-    expect(new URL(fetchMock.mock.calls[0]?.[0]).pathname).toBe('/api/linux/forward')
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
+    // 网易云已停用 /api/linux/forward（502），歌单详情改走 EAPI。
+    expect(new URL(url).pathname).toBe('/eapi/batch')
+    expect(url).toContain('interface.music.163.com')
+    expect((init.body as URLSearchParams).get('params')).toMatch(/^[0-9A-F]+$/)
     expect(new URL(fetchMock.mock.calls[1]?.[0]).pathname).toBe('/weapi/v3/song/detail')
   })
 

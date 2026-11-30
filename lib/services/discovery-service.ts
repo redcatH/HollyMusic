@@ -26,7 +26,6 @@ const WY_PLAYLIST_TRACK_LIMIT = 100_000
 const WY_SONG_DETAIL_BATCH_SIZE = 1_000
 const TX_PLAYLIST_PAGE_SIZE = 1_000
 const TX_PLAYLIST_MAX_TRACKS = 10_000
-const WY_LINUX_API_KEY = Buffer.from('rFgB&h#%2?^eDg:Q')
 const WY_WEAPI_PRESET_KEY = Buffer.from('0CoJUm6Qyw8W8jud')
 const WY_WEAPI_IV = Buffer.from('0102030405060708')
 const WY_WEAPI_BASE62 = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'
@@ -224,13 +223,6 @@ function createWyEapiParams(path: string, body: unknown): string {
   const payload = `${path}-36cd479b6b5-${text}-36cd479b6b5-${digest}`
   const cipher = createCipheriv('aes-128-ecb', Buffer.from('e82ckenh8dichen8'), null)
   return Buffer.concat([cipher.update(payload, 'utf8'), cipher.final()]).toString('hex').toUpperCase()
-}
-
-/** 与 lxserver wy/utils/crypto.js 一致的 Linux API 加密载荷。 */
-function createWyLinuxApiParams(body: unknown): URLSearchParams {
-  const cipher = createCipheriv('aes-128-ecb', WY_LINUX_API_KEY, null)
-  const eparams = Buffer.concat([cipher.update(JSON.stringify(body), 'utf8'), cipher.final()]).toString('hex').toUpperCase()
-  return new URLSearchParams({ eparams })
 }
 
 /** 与 lxserver 一致的网易云 WeAPI 歌曲详情加密载荷。 */
@@ -551,23 +543,23 @@ export async function getWySongsByIds(ids: string[]): Promise<Song[]> {
 }
 
 async function getWyPlaylistDetail(id: string): Promise<DiscoveryCollectionDetail | null> {
+  const path = '/api/v3/playlist/detail'
+  // /api/linux/forward 已停止服务（502），与上游 lx-music-desktop 一致改走 EAPI。
   const payload = await fetchJson<{
     code?: number
     playlist?: {
       name?: string; description?: string; coverImgUrl?: string; creator?: { nickname?: string }
       tracks?: WyPlaylistTrack[]; trackIds?: Array<{ id?: number }>
     }
-  }>('https://music.163.com/api/linux/forward', {
+  }>('https://interface.music.163.com/eapi/batch', {
     method: 'POST',
     headers: {
       Referer: 'https://music.163.com/',
       'Content-Type': 'application/x-www-form-urlencoded',
       'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/60.0.3112.90 Safari/537.36',
     },
-    body: createWyLinuxApiParams({
-      method: 'POST',
-      url: 'https://music.163.com/api/v3/playlist/detail',
-      params: { id, n: WY_PLAYLIST_TRACK_LIMIT, s: 8 },
+    body: new URLSearchParams({
+      params: createWyEapiParams(path, { id, n: WY_PLAYLIST_TRACK_LIMIT, s: 8 }),
     }),
   })
   const playlist = payload.playlist
