@@ -1442,7 +1442,10 @@ async function getPluginCollection(source: string, capability: 'getPlaylist' | '
   const collected = new Map((result.items as MusicInfo[]).map(song => [getStorageSongmidForMusicInfo(song), song]))
   let cursor = result.continuation
   const deadline = performance.now() + 10_000
-  for (let page = 2; page <= 8 && cursor && performance.now() < deadline; page++) {
+  // 插件给出可信总数时以总数为准：汽水等平台在末页仍返回 next_cursor，按 hasMore 续页只会读到空页并报错。
+  const total = result.total
+  const complete = () => total !== undefined && total > 0 && collected.size >= total
+  for (let page = 2; page <= 8 && cursor && !complete() && performance.now() < deadline; page++) {
     const next = await getPluginPage(source, capability, input, page, result.revision, cursor)
     if (!next) break
     for (const song of next.items as MusicInfo[]) collected.set(getStorageSongmidForMusicInfo(song), song)
