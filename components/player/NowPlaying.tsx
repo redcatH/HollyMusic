@@ -7,6 +7,7 @@ import { Heart, Music2, Share2 } from 'lucide-react'
 import { QUALITY_LABEL } from '@/lib/quality-options'
 import { shareContent, buildSongShareUrl } from '@/lib/share'
 import { toast } from '@/lib/toast'
+import { SourceBadge } from '@/components/shared/SourceBadge'
 
 export function NowPlaying() {
   const track = usePlayerStore(s => s.currentTrack)
@@ -41,6 +42,7 @@ export function NowPlaying() {
         <div className="truncate text-sm font-semibold">{track.name}</div>
         <div className="mt-1 flex min-w-0 items-center gap-2">
           <span className="truncate text-xs text-muted-foreground">{track.artist}</span>
+          <SourceBadge source={track.source} />
           {effectiveQuality && (
             <span
               className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ${
