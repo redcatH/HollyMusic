@@ -379,7 +379,14 @@
    避免移动端开关面板时创建/释放整屏高分辨率滤镜表面。 */
 .lyrics-cover-glow > * { flex: none; width: 25%; height: 25%; filter: blur(16px) saturate(80%); transform: scale(4.4); }
 .lyrics-atmosphere::before { content: ''; position: absolute; inset: 0; z-index: -1; pointer-events: none; background: color-mix(in oklch, var(--background) 72%, transparent); }
-.lyrics-controls { background: linear-gradient(transparent, color-mix(in oklch, var(--background) 35%, transparent)); }
+.lyrics-controls {
+  background: linear-gradient(
+    to bottom,
+    transparent,
+    color-mix(in oklch, var(--background) 35%, transparent) 45%,
+    color-mix(in oklch, var(--background) 70%, transparent)
+  );
+}
 
 /* 保留滚轮、触摸与自动跟随，仅隐藏歌词区域的原生滚动条。 */
 .lyrics-scroll, .scrollbar-hidden { scrollbar-width: none; }
