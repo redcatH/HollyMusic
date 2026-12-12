@@ -24,6 +24,7 @@ frontend/src/      Vite SPA：路由、页面、主题与布局
 components/       播放器等共享 React 组件
 hooks/            播放、搜索、歌词、歌单等 hooks
 lib/api/          前端 API 客户端
+lib/contracts/    听众端共享类型及 HTTP 契约，独立于框架、DOM 和 Node
 lib/services/     服务端业务逻辑
 app/api/          Next.js API 路由
 app/rest/         Subsonic 协议入口
@@ -37,6 +38,17 @@ lx-env-simulator/ 洛雪音源兼容层
 浏览器通过前端调用 `/api`；开发时 Vite 代理到 Next.js，生产环境由 nginx 托管 SPA 并反代 API。`@/*` 指向仓库根目录，`@@/*` 指向 `frontend/src/`。
 
 编写、导入和测试目录脚本见[平台插件开发指南](platform-plugins.md)。服务端注册、缓存和接入验收见[平台插件设计](platform-plugins-design.md)。
+
+### 听众端兼容性
+
+Web 和未来手机端共用[听众端契约](LISTENER-API.md)。新增共享字段时先维护
+`lib/contracts/`，客户端和服务端只按类型导入；旧类型路径保留转导出。
+不要从服务实现导入前端类型，也不要让业务服务依赖 HTTP 客户端。插件管理、部署配置和数据库记录不属于听众契约。
+
+- `pnpm typecheck` 先独立编译契约，再检查前端和后端。契约仅使用相对路径和 ES 标准库。
+- `pnpm test lib/architecture.test.ts app/api/listener.test.ts` 核对依赖方向、听众路径和方法，再以普通用户模拟客户端与真实路由交互。测试替代了数据库、上游和会话服务，不验证真实登录或真机播放。
+- `pnpm exec vitest bench --run --dir app/api/search` 测 30 首歌缓存命中的请求构造、路由、搜索服务和 JSON 往返。限定目录可避免重复运行构建产物里的副本。相同环境下多次比较均值与 P99，不用单次耗时阻断 CI。真实上游、网络、登录和数据库耗时不在这个基准内。
+- 合并前跑完前后端测试、lint 和联合构建。修改取流时还需用真实客户端核对播放、拖动、切歌、离线恢复及 Subsonic；修改持久化前先验证备份恢复。本次纯类型迁移不更改数据库、配置、缓存键或协议，可整体切回旧构建。
 
 ### 首页页面缓存
 

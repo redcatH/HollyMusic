@@ -14,6 +14,8 @@ export interface SystemSettingValues {
   'music.testSamples': TestSamples
   'system.initialization': InitializationSetting
   'music.enabledPlatforms': Array<'tx' | 'wy' | 'kw' | 'kg' | 'mg'>
+  'music.directPlayback': boolean
+  'music.directPlaybackProbe': boolean
   'site.name': string
   'site.description': string
 }
@@ -45,6 +47,10 @@ function validateSetting<K extends keyof SystemSettingValues>(key: K, value: unk
     case 'music.enabledPlatforms':
       valid = Array.isArray(value) && new Set(value).size === value.length &&
         value.every(platform => PLATFORMS.some(known => known === platform))
+      break
+    case 'music.directPlaybackProbe':
+    case 'music.directPlayback':
+      valid = typeof value === 'boolean'
       break
     case 'site.name':
     case 'site.description':
@@ -79,7 +85,7 @@ export async function setSystemSetting<K extends EditableSettingKey>(
   value: SystemSettingValues[K],
   db: SettingDatabase = prisma,
 ): Promise<void> {
-  if (key !== 'music.testSamples' && key !== 'music.enabledPlatforms' && key !== 'site.name' && key !== 'site.description') {
+  if (key !== 'music.directPlaybackProbe' && key !== 'music.directPlayback' && key !== 'music.testSamples' && key !== 'music.enabledPlatforms' && key !== 'site.name' && key !== 'site.description') {
     throw new SystemSettingError('该设置项不能通过通用设置服务修改')
   }
   const valueJson = JSON.stringify(validateSetting(key, value))

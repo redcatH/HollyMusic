@@ -1,9 +1,16 @@
+import type { ListenerApi } from '@/lib/contracts/listener'
 /**
  * 播放 URL 与媒体资源 API
  */
 
 import { apiGet, apiPost } from './client'
-import type { MusicInfo, QualityInfo, QualityType } from '@/lib/types/music'
+import type { MusicInfo, QualityType, TrackData, TrackQualities } from '@/lib/contracts'
+
+type PlaybackRequest = ListenerApi['POST /api/music-url']
+
+export function resolvePlayback(body: PlaybackRequest['body'], signal: AbortSignal) {
+  return apiPost<PlaybackRequest['data']>('music-url', body, signal)
+}
 
 export function getMusicUrl(
   musicInfo: MusicInfo,
@@ -32,10 +39,10 @@ export function buildCoverUrl(uid: string, cacheKey?: string | null): string {
 }
 
 /** 通过 uid 反查曲目元数据（分享链接 ?uid= 自动播放用） */
-export function getTrackByUid(uid: string): Promise<{ uid: string; musicInfo: MusicInfo }> {
+export function getTrackByUid(uid: string): Promise<TrackData> {
   return apiGet('track', { uid })
 }
 
-export function getTrackQualities(uids: string[]): Promise<Record<string, QualityInfo[]>> {
+export function getTrackQualities(uids: string[]): Promise<TrackQualities> {
   return apiPost('track', { uids }, AbortSignal.timeout(8000))
 }

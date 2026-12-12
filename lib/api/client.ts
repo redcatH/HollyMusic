@@ -3,7 +3,8 @@
  * 统一处理 /api/* 的 GET/POST/PATCH/DELETE，自动解析 ApiResponse<T>。
  */
 
-import type { ApiResponse } from '@/lib/types/music'
+import type { ApiResponse } from '@/lib/contracts'
+import { ListenerError } from '@/lib/sdk/listener'
 
 function buildQuery(params?: Record<string, string | number | undefined>): string {
   if (!params) return ''
@@ -18,7 +19,7 @@ function buildQuery(params?: Record<string, string | number | undefined>): strin
 async function parseJson<T>(res: Response): Promise<T> {
   const json: ApiResponse<T> = await res.json()
   if (!json.success || json.data === undefined) {
-    throw new Error(json.error?.message || '请求失败')
+    throw new ListenerError(res, json.error?.code ?? 'INVALID_RESPONSE', json.error?.message || '请求失败')
   }
   return json.data
 }

@@ -11,7 +11,8 @@ import { getSearchSources } from '@/lib/search-config'
 import type { AuthResult } from '@/lib/auth'
 import { listHistory } from '@/lib/services/history-service'
 import { BUILTIN_PLATFORM_IDS } from '@/lib/platform-plugins'
-import { getPluginPage, getPluginSearchBindings } from '@/lib/services/platform-catalog'
+import { searchCandidates } from '@/lib/services/song-search'
+import { getPluginSearchBindings } from '@/lib/services/platform-catalog'
 import { parseIntervalToSeconds } from '@/lib/types/player'
 // song id 统一使用 `source-songmid` 复合格式，保证跨源唯一
 
@@ -144,42 +145,23 @@ export async function handleSearch(request: NextRequest, authRes?: AuthResult) {
     // aggregate results from multiple sources until we have enough songs
     const songs: Array<MusicInfo & Record<string, any>> = []
 
-    const musicSearchModule = await import('@/lib/music-core/music-search')
-    // support both default export and module.exports
-    const musicSearch: any = (musicSearchModule && (musicSearchModule as any).default) || musicSearchModule
-
+    let incomplete = false
     const targetCount = songCount + songOffset
     for (let sourceIndex = 0; sourceIndex < sources.length && songs.length < targetCount;) {
       // 每源最多取 10 首：只并发当前需要的渠道，不为小 songCount 请求全部渠道。
       const batchSize = Math.min(sources.length - sourceIndex, Math.max(1, Math.ceil((targetCount - songs.length) / 10)))
       const batch = sources.slice(sourceIndex, sourceIndex + batchSize)
-      const responses = await Promise.allSettled(batch.map(async src => {
-        const revision = bindings.get(src)
-        if (!revision) return (BUILTIN_PLATFORM_IDS as readonly string[]).includes(src) ? musicSearch.search(src, q, 1, 10) : { list: [] }
-        const list: MusicInfo[] = []
-        let cursor: string | undefined
-        const deadline = performance.now() + 10_000
-        for (let page = 1; page <= 5 && list.length < targetCount && performance.now() < deadline; page++) {
-          try {
-            const result = await getPluginPage(src, 'searchSongs', { keyword: q, limit: 20 }, page, revision, cursor)
-            if (!result) break
-            list.push(...result.items as MusicInfo[])
-            if (!result.continuation) break
-            cursor = result.continuation
-          } catch (error) {
-            if (!list.length) throw error
-            break
-          }
-        }
-        return { list: [...new Map(list.map(song => [song.songmid, song])).values()] }
-      }))
+      const responses = await Promise.allSettled(batch.map(src =>
+        searchCandidates(src, q, targetCount, bindings.get(src) ?? null)))
       for (const [index, response] of responses.entries()) {
         const src = batch[index]
         if (response.status === 'rejected') {
+          incomplete = true
           logger.warn(`[subsonic-search] ${src} search failed`, response.reason)
           continue
         }
         const res = response.value
+        if (res && 'incomplete' in res && res.incomplete) incomplete = true
         if (res && Array.isArray(res.list)) {
           for (const item of res.list) {
             const raw = item as any
@@ -189,7 +171,7 @@ export async function handleSearch(request: NextRequest, authRes?: AuthResult) {
             const musicInfo: MusicInfo = {
               name: raw.name || raw.title || '',
               singer: raw.singer || raw.artist || '',
-              source: src as any,
+              source: src,
               songmid: String(raw.songmid ?? raw.songId ?? ''),
               interval: raw.interval || '0:00',
               types: raw.types || [],
@@ -203,6 +185,7 @@ export async function handleSearch(request: NextRequest, authRes?: AuthResult) {
             if (raw.album) musicInfo.albumName = raw.album
             if (raw.img !== undefined) musicInfo.img = raw.img
             if (raw.catalogCover === true) musicInfo.catalogCover = true
+            if (raw.albumAudioId !== undefined) musicInfo.albumAudioId = raw.albumAudioId
             if (raw.hash) musicInfo.hash = raw.hash
             if (raw.copyrightId) musicInfo.copyrightId = raw.copyrightId
             if (raw.songId !== undefined) musicInfo.songId = raw.songId
@@ -319,7 +302,7 @@ export async function handleSearch(request: NextRequest, authRes?: AuthResult) {
     // cache the generated payload for subsequent identical searches
     try {
       const ttl = getSearchCacheTTL()
-      searchCache.set(cacheKey, payload, ttl)
+      if (!incomplete) searchCache.set(cacheKey, payload, ttl)
     } catch (err) {
       // ignore cache set errors
       logger.warn('[subsonic-search] failed to set cache', err)

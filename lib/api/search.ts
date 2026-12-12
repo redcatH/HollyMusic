@@ -3,13 +3,9 @@
  */
 
 import { apiGet } from './client'
-import type { SearchResult, Song, SourceType } from '@/lib/types/music'
+import type { SearchResultData, SourceType } from '@/lib/contracts'
 
-export interface SearchResultData extends Omit<SearchResult, 'list'> {
-  list: Song[]
-  nextCursor?: string
-  totalKnown?: boolean
-}
+export type { SearchResultData } from '@/lib/contracts'
 
 export function search(
   source: SourceType,

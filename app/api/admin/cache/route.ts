@@ -23,6 +23,7 @@ import {
   deleteOrphanFiles,
   clearAllAudioCache,
 } from '@/lib/audio-serve'
+import { listenerMetrics } from '@/lib/server/listener-metrics'
 import { logger } from '@/lib/logger'
 
 function guard(err: unknown) {
@@ -48,6 +49,7 @@ export async function GET(request: NextRequest) {
     }
 
     return createSuccessResponse({
+      listener: listenerMetrics(),
       memory: {
         search: searchCache.getStats(),
         url: urlCache.getStats(),

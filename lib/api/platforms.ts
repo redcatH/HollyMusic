@@ -1,10 +1,8 @@
 import { apiGet, apiPost } from './client'
 import type { PluginAdminView, PluginChangeView, PluginDeletionScope, PluginImportResult, PluginTestResult } from '@/lib/platform-plugin-admin'
-import type { PluginCapability, PublicPlatform } from '@/lib/platform-plugins'
-import type { CatalogItem } from '@/lib/server/platform-plugin-contract'
-import type { ApiResponse, Song } from '@/lib/types/music'
+import type { ApiResponse, CatalogItem, PlatformCatalogPage, PluginCapability, PublicPlatform, Song } from '@/lib/contracts'
 
-export interface PlatformCatalogPage<T> { items: T[]; hasMore: boolean; total?: number; nextCursor?: string; collection?: CatalogItem }
+export type { PlatformCatalogPage } from '@/lib/contracts'
 
 export const getPlatformList = (signal?: AbortSignal) => apiGet<PublicPlatform[]>('platforms', undefined, signal)
 

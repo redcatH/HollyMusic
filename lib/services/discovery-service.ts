@@ -4,7 +4,10 @@ import { searchCache } from '@/lib/cache-manager'
 import { getStorageSongmidForMusicInfo, upsertMusicInfosInTransaction } from '@/lib/db'
 import { logger } from '@/lib/logger'
 import { neteaseExtendedQualities, qqExtendedQualities } from '@/lib/platform-qualities'
-import type { MusicInfo, QualityInfo, QualityType, Song } from '@/lib/types/music'
+import type {
+  DiscoveryCollectionDetail, DiscoveryPlaylist, DiscoveryPlaylistFilter, DiscoveryPlaylistSort,
+  DiscoverySource, DiscoveryToplist, MusicInfo, QualityInfo, QualityType, Song,
+} from '@/lib/contracts'
 import { collectCollectionPages } from './paged-collection'
 import { BUILTIN_PLATFORM_IDS, isPlatformId } from '@/lib/platform-plugins'
 import { getPluginPage, persistPluginSongs } from './platform-catalog'
@@ -33,32 +36,11 @@ const WY_WEAPI_PUBLIC_KEY = `-----BEGIN PUBLIC KEY-----
 MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQDgtQn2JZ34ZC28NWYpAUd98iZ37BUrX/aKzmFbt7clFSs6sXqHauqKWqdtLkF2KexO40H1YTX8z2lSgBBOAxLsvaklV8k4cBFK9snQXE9/DDaFt6Rr7iVZMldczhC0JNgTz+SHXT6CBHuX3e9SdB1Ua44oncaTWz7OBGLbCiK45wIDAQAB
 -----END PUBLIC KEY-----`
 
-export interface DiscoveryToplist {
-  id: string
-  name: string
-  description: string
-  cover: string
-  updateTime?: string
-  source: DiscoverySource
-}
+export type {
+  DiscoveryCollectionDetail, DiscoveryPlaylist, DiscoveryPlaylistFilter, DiscoveryPlaylistSort,
+  DiscoverySource, DiscoveryToplist,
+} from '@/lib/contracts'
 
-export interface DiscoveryPlaylist {
-  id: string
-  name: string
-  author: string
-  description: string
-  cover: string
-  playCount: number
-  /** 音源列表直接返回的曲目数；未返回时保持为空，避免把未知数显示成 0。 */
-  songCount?: number
-  source: DiscoverySource
-}
-
-export type DiscoveryPlaylistSort = 'recommend' | 'hot' | 'new' | 'collect' | 'soar'
-export interface DiscoveryPlaylistFilter { tag?: string; sort?: DiscoveryPlaylistSort; keyword?: string }
-
-/** 发现页支持的音乐平台。 */
-export type DiscoverySource = string
 type BuiltinDiscoverySource = typeof BUILTIN_PLATFORM_IDS[number]
 
 function isBuiltinDiscoverySource(source: string): source is BuiltinDiscoverySource {
@@ -67,16 +49,6 @@ function isBuiltinDiscoverySource(source: string): source is BuiltinDiscoverySou
 
 export function isDiscoverySource(value: string | null): value is DiscoverySource {
   return isPlatformId(value)
-}
-
-export interface DiscoveryCollectionDetail {
-  id: string
-  name: string
-  description: string
-  cover: string
-  author: string
-  updateTime?: string
-  tracks: Song[]
 }
 
 type QQSinger = { name?: string }
@@ -139,14 +111,6 @@ const MG_TOPLISTS: DiscoveryToplist[] = [
   { id: '27553408', name: '原创榜', description: '咪咕尖叫原创榜', cover: '', source: 'mg' },
   { id: '75959118', name: '音乐风向榜', description: '咪咕音乐风向榜', cover: '', source: 'mg' },
 ]
-
-function getBoards(source: DiscoverySource): DiscoveryToplist[] {
-  if (source === 'wy') return WY_TOPLISTS
-  if (source === 'kw') return KW_TOPLISTS
-  if (source === 'kg') return KG_TOPLISTS
-  if (source === 'mg') return MG_TOPLISTS
-  return TX_TOPLISTS
-}
 
 function getCached<T>(key: string): T | null {
   return (searchCache.get(key) as T | null) ?? null
@@ -950,14 +914,6 @@ async function searchMgPlaylists(keyword: string, limit: number, page: number): 
   }, 'mg')).filter((item): item is DiscoveryPlaylist => item !== null)
 }
 
-async function searchPlaylists(source: DiscoverySource, keyword: string, limit: number, page: number): Promise<DiscoveryPlaylist[]> {
-  if (source === 'wy') return searchWyPlaylists(keyword, limit, page)
-  if (source === 'kw') return searchKwPlaylists(keyword, limit, page)
-  if (source === 'kg') return searchKgPlaylists(keyword, limit, page)
-  if (source === 'mg') return searchMgPlaylists(keyword, limit, page)
-  return searchTxPlaylists(keyword, limit, page)
-}
-
 type TxPlaylistPage = { dissname?: string; logo?: string; desc?: string; nickname?: string; songnum?: number; total_song_num?: number; song_begin?: number; songlist?: QQSong[] }
 
 async function getTxPlaylistPage(id: string, begin: number): Promise<TxPlaylistPage> {
@@ -1271,12 +1227,36 @@ function collectCovers(results: PromiseSettledResult<readonly [string, string]>[
   return covers
 }
 
-const toplistCoverFetchers: Record<BuiltinDiscoverySource, () => Promise<Map<string, string>>> = {
-  wy: getWyToplistCovers,
-  tx: getTxToplistCovers,
-  kw: getKwToplistCovers,
-  kg: getKgToplistCovers,
-  mg: getMgToplistCovers,
+interface DiscoveryProvider {
+  boards: DiscoveryToplist[]
+  covers: () => Promise<Map<string, string>>
+  chart: (id: string) => Promise<DiscoveryCollectionDetail | null>
+  playlist: (id: string) => Promise<DiscoveryCollectionDetail | null>
+  list: (limit: number, page: number, filter: DiscoveryPlaylistFilter) => Promise<DiscoveryPlaylist[]>
+  search: (keyword: string, limit: number, page: number) => Promise<DiscoveryPlaylist[]>
+}
+
+const discoveryProviders: Record<BuiltinDiscoverySource, DiscoveryProvider> = {
+  tx: {
+    boards: TX_TOPLISTS, covers: getTxToplistCovers, chart: getTxToplistDetail,
+    playlist: getTxPlaylistDetail, list: getTxRecommendedPlaylists, search: searchTxPlaylists,
+  },
+  wy: {
+    boards: WY_TOPLISTS, covers: getWyToplistCovers, chart: getWyToplistDetail,
+    playlist: getWyPlaylistDetail, list: getWyRecommendedPlaylists, search: searchWyPlaylists,
+  },
+  kw: {
+    boards: KW_TOPLISTS, covers: getKwToplistCovers, chart: getKwToplistDetail,
+    playlist: getKwPlaylistDetail, list: getKwRecommendedPlaylists, search: searchKwPlaylists,
+  },
+  kg: {
+    boards: KG_TOPLISTS, covers: getKgToplistCovers, chart: getKgToplistDetail,
+    playlist: getKgPlaylistDetail, list: getKgRecommendedPlaylists, search: searchKgPlaylists,
+  },
+  mg: {
+    boards: MG_TOPLISTS, covers: getMgToplistCovers, chart: getMgToplistDetail,
+    playlist: getMgPlaylistDetail, list: getMgRecommendedPlaylists, search: searchMgPlaylists,
+  },
 }
 
 async function getToplistCovers(source: BuiltinDiscoverySource): Promise<Map<string, string>> {
@@ -1286,7 +1266,7 @@ async function getToplistCovers(source: BuiltinDiscoverySource): Promise<Map<str
   const existing = pendingToplistCovers.get(cacheKey)
   if (existing) return existing
 
-  const pending = toplistCoverFetchers[source]()
+  const pending = discoveryProviders[source].covers()
     .then(covers => {
       searchCache.set(cacheKey, covers, TOPLIST_COVER_TTL)
       return covers
@@ -1305,7 +1285,7 @@ export async function getToplists(source: DiscoverySource = 'tx'): Promise<Disco
   if (plugin) return plugin.items as DiscoveryToplist[]
   if (!isBuiltinDiscoverySource(source)) return []
   const covers = await getToplistCovers(source)
-  return getBoards(source).map(board => ({ ...board, cover: covers.get(board.id) || '' }))
+  return discoveryProviders[source].boards.map(board => ({ ...board, cover: covers.get(board.id) || '' }))
 }
 
 type TxToplistData = {
@@ -1335,18 +1315,17 @@ async function getTxToplistDetail(id: string): Promise<DiscoveryCollectionDetail
 }
 
 const pendingToplists = new Map<string, Promise<DiscoveryCollectionDetail | null>>()
-const toplistFetchers = { tx: getTxToplistDetail, wy: getWyToplistDetail, kw: getKwToplistDetail, kg: getKgToplistDetail, mg: getMgToplistDetail }
 
 export async function getToplistDetail(source: DiscoverySource, id: string): Promise<DiscoveryCollectionDetail | null> {
   const plugin = await getPluginCollection(source, 'getChart', id)
   if (plugin || !isBuiltinDiscoverySource(source)) return plugin
-  if (!getBoards(source).some(board => board.id === id)) return null
+  if (!discoveryProviders[source].boards.some(board => board.id === id)) return null
   const key = `discovery:v4:${source}:toplist:${id}`
   const cached = getCached<DiscoveryCollectionDetail>(key)
   if (cached) return cached
   const existing = pendingToplists.get(key)
   if (existing) return existing
-  const pending = toplistFetchers[source](id).then(detail => {
+  const pending = discoveryProviders[source].chart(id).then(detail => {
     if (detail) {
       if (!detail.cover) detail.cover = normalizeCover(detail.tracks[0]?.img || '')
       searchCache.set(key, detail, CACHE_TTL)
@@ -1369,38 +1348,12 @@ export async function getRecommendedPlaylists(source: DiscoverySource = 'tx', li
   const cacheKey = `discovery:v10:${source}:${keyword ? 'playlist-search' : 'playlist-list'}:${safeLimit}:${safePage}:${filter.tag || ''}:${filter.sort || 'recommend'}:${keyword}`
   const cached = getCached<DiscoveryPlaylist[]>(cacheKey)
   if (cached) return cached
-  if (keyword) {
-    const playlists = await searchPlaylists(source, keyword, safeLimit, safePage)
-    searchCache.set(cacheKey, playlists, CACHE_TTL)
-    return playlists
-  }
-  // 列表页不逐项请求详情，避免首页产生 N+1 请求。
-  if (source === 'wy') {
-    const playlists = await getWyRecommendedPlaylists(safeLimit, safePage, filter)
-    searchCache.set(cacheKey, playlists, CACHE_TTL)
-    return playlists
-  }
-  if (source === 'kw') {
-    const playlists = await getKwRecommendedPlaylists(safeLimit, safePage, filter)
-    searchCache.set(cacheKey, playlists, CACHE_TTL)
-    return playlists
-  }
-  if (source === 'kg') {
-    const playlists = await getKgRecommendedPlaylists(safeLimit, safePage, filter)
-    searchCache.set(cacheKey, playlists, CACHE_TTL)
-    return playlists
-  }
-  if (source === 'mg') {
-    const playlists = await getMgRecommendedPlaylists(safeLimit, safePage, filter)
-    searchCache.set(cacheKey, playlists, CACHE_TTL)
-    return playlists
-  }
-  if (source === 'tx') {
-    const playlists = await getTxRecommendedPlaylists(safeLimit, safePage, filter)
-    searchCache.set(cacheKey, playlists, CACHE_TTL)
-    return playlists
-  }
-  throw new Error('Unsupported discovery source')
+  const provider = discoveryProviders[source]
+  const playlists = keyword
+    ? await provider.search(keyword, safeLimit, safePage)
+    : await provider.list(safeLimit, safePage, filter)
+  searchCache.set(cacheKey, playlists, CACHE_TTL)
+  return playlists
 }
 
 export async function getRecommendedPlaylistDetail(source: DiscoverySource, id: string): Promise<DiscoveryCollectionDetail | null> {
@@ -1409,27 +1362,7 @@ export async function getRecommendedPlaylistDetail(source: DiscoverySource, id: 
   const cacheKey = `discovery:v4:${source}:playlist:${id}`
   const cached = getCached<DiscoveryCollectionDetail>(cacheKey)
   if (cached) return cached
-  if (source === 'wy') {
-    const detail = await getWyPlaylistDetail(id)
-    if (detail) searchCache.set(cacheKey, detail, CACHE_TTL)
-    return detail
-  }
-  if (source === 'kw') {
-    const detail = await getKwPlaylistDetail(id)
-    if (detail) searchCache.set(cacheKey, detail, CACHE_TTL)
-    return detail
-  }
-  if (source === 'kg') {
-    const detail = await getKgPlaylistDetail(id)
-    if (detail) searchCache.set(cacheKey, detail, CACHE_TTL)
-    return detail
-  }
-  if (source === 'mg') {
-    const detail = await getMgPlaylistDetail(id)
-    if (detail) searchCache.set(cacheKey, detail, CACHE_TTL)
-    return detail
-  }
-  const detail = await getTxPlaylistDetail(id)
+  const detail = await discoveryProviders[source].playlist(id)
   if (!detail) return null
   searchCache.set(cacheKey, detail, CACHE_TTL)
   return detail

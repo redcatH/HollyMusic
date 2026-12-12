@@ -3,44 +3,9 @@
  */
 
 import { apiGet, apiPost, apiPatch, apiDelete } from './client'
-import type { MusicInfo } from '@/lib/types/music'
+import type { PlaylistDetail, PlaylistImportResult, PlaylistSummary } from '@/lib/contracts'
 
-export interface PlaylistImportResult {
-  playlistId: number
-  totalRows: number
-  added: number
-  duplicates: number
-  qualityFallback: number
-  songCount: number
-}
-
-export interface PlaylistSummary {
-  id: number
-  name: string
-  comment: string | null
-  owner: string | null
-  username: string
-  isPublic: boolean
-  songCount: number
-  duration: number | null
-  coverArt: string | null
-  coverSongUid: string | null
-  createdAt: string
-}
-
-export interface PlaylistEntryItem {
-  id: number
-  position: number
-  songId: string
-  musicInfo: MusicInfo | null
-  addedAt: string
-  addedBy: string | null
-}
-
-export interface PlaylistDetail extends PlaylistSummary {
-  entries: PlaylistEntryItem[]
-  allowedUsers: string[]
-}
+export type { PlaylistDetail, PlaylistEntryItem, PlaylistImportResult, PlaylistSummary } from '@/lib/contracts'
 
 export function listPlaylists(): Promise<{ list: PlaylistSummary[] }> {
   return apiGet('playlists')

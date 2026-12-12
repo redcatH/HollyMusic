@@ -1,18 +1,7 @@
 import { apiDelete, apiGet, apiPost } from './client'
-import type { DiscoverySource } from '@/lib/services/discovery-service'
+import type { DiscoverySource, FavoritePlaylist, FavoritePlaylistInput } from '@/lib/contracts'
 
-export interface FavoritePlaylistInput {
-  source: DiscoverySource
-  playlistId: string
-  name: string
-  cover: string
-  author: string
-  songCount: number
-}
-
-export interface FavoritePlaylist extends FavoritePlaylistInput {
-  createdAt: string
-}
+export type { FavoritePlaylist, FavoritePlaylistInput } from '@/lib/contracts'
 
 export function listFavoritePlaylists(): Promise<{ list: FavoritePlaylist[] }> {
   return apiGet('playlists/favorites')

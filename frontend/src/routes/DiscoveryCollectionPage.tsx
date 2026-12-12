@@ -12,7 +12,7 @@ import { isPlatformId } from '@/lib/platform-plugins'
 import type { Song } from '@/lib/types/music'
 import { usePlayerStore } from '@/lib/store/player-store'
 import { toTrack } from '@/lib/types/player'
-import type { DiscoveryCollectionDetail, DiscoverySource } from '@/lib/services/discovery-service'
+import type { DiscoveryCollectionDetail, DiscoverySource } from '@/lib/contracts'
 import { FavoritePlaylistButton } from '@@/components/playlists/FavoritePlaylistButton'
 
 export function DiscoveryCollectionPage({ kind }: { kind: 'toplists' | 'playlists' | 'radios' }) {

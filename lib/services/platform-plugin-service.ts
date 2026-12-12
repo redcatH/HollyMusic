@@ -112,7 +112,7 @@ export async function testPlatformPlugin(data: Record<string, unknown>, signal?:
     const page = parseCatalogPage(raw, capability, platform, input.limit!)
     const first = page.items[0]
     if (!first) throw new PluginError('测试样本未返回条目，请更换样本')
-    result = { ...result, ok: true, count: page.items.length, sampleId: 'songmid' in first ? first.songmid : first.id }
+    result = { ...result, ok: true, count: page.items.length, sampleId: 'songmid' in first ? String(first.songmid) : first.id }
   } catch (error) {
     result.message = error instanceof Error ? error.message : '测试失败'
   }

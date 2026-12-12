@@ -66,6 +66,8 @@ export async function POST(request: NextRequest) {
 
     // 重发当前设备会话 cookie（携带新版本）：本设备不掉线，其它设备旧 cookie 因版本不匹配全部失效
     const res = createSuccessResponse({ ok: true })
+    // 原生客户端改密后必须重新登录，不将听众权限转换为网页管理员会话。
+    if (me.deviceId) return res
     for (const c of createSessionCookies(me.username, updated.sessionVersion)) {
       res.cookies.set(c.name, c.value, c)
     }

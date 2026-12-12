@@ -1,6 +1,6 @@
 import { NextRequest } from 'next/server'
 import { createErrorResponse, createSuccessResponse, ErrorCodes } from '@/lib/api-response'
-import type { FavoritePlaylistInput } from '@/lib/api/favorite-playlists'
+import type { FavoritePlaylistInput } from '@/lib/contracts'
 import { logger } from '@/lib/logger'
 import { isDiscoverySource } from '@/lib/services/discovery-service'
 import { BUILTIN_PLATFORM_IDS } from '@/lib/platform-plugins'

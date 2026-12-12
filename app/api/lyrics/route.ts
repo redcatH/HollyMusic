@@ -6,6 +6,7 @@
  */
 
 import { NextRequest } from 'next/server'
+import type { LyricsData } from '@/lib/contracts'
 import { createSuccessResponse, createErrorResponse, ErrorCodes } from '@/lib/api-response'
 import * as dbAPI from '@/lib/db'
 import { fetchLyricForMusic } from '@/lib/services/lyrics'
@@ -23,11 +24,11 @@ export async function GET(request: NextRequest) {
 
     const musicInfo = await dbAPI.resolveMusicInfoById(id)
     if (!musicInfo) {
-      return createSuccessResponse({ songId: id, lyric: null, tlyric: null, hasLyric: false })
+      return createSuccessResponse<LyricsData>({ songId: id, lyric: null, tlyric: null, hasLyric: false })
     }
 
     const lyric = await fetchLyricForMusic(musicInfo)
-    return createSuccessResponse({
+    return createSuccessResponse<LyricsData>({
       songId: id,
       lyric: lyric?.lyric ?? null,
       tlyric: lyric?.tlyric ?? null,

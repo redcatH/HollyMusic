@@ -4,7 +4,7 @@
  */
 
 import { NextResponse } from 'next/server'
-import type { ApiResponse, ApiError } from './types/music'
+import type { ApiResponse, ApiError } from '@/lib/contracts'
 
 /**
  * 创建成功响应

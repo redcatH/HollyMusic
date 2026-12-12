@@ -1,6 +1,8 @@
 import { isCapability, isPlatformId, type PluginCapability, type PluginManifest } from '@/lib/platform-plugins'
 import { isQuality } from '@/lib/quality-options'
-import type { MusicInfo, QualityInfo } from '@/lib/types/music'
+import type { CatalogItem, MusicInfo, PlatformCatalogPage, QualityInfo } from '@/lib/contracts'
+
+export type { CatalogItem } from '@/lib/contracts'
 
 export class PluginError extends Error {
   constructor(message: string, readonly status = 400) { super(message) }
@@ -57,18 +59,7 @@ function httpsCover(value: unknown): string {
   return ''
 }
 
-export interface CatalogItem {
-  id: string
-  name: string
-  source: string
-  author: string
-  cover: string
-  description: string
-  songCount?: number
-  playCount: number
-}
-
-export interface PluginPage<T> { items: T[]; hasMore: boolean; nextCursor?: string; total?: number; collection?: CatalogItem }
+export type PluginPage<T> = PlatformCatalogPage<T>
 export type CatalogPage = PluginPage<MusicInfo | CatalogItem>
 
 function normalizeSong(value: Record<string, unknown>, source: string, id: string, name: string): MusicInfo {

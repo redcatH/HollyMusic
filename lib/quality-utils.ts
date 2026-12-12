@@ -19,7 +19,7 @@ const QUALITY_PRIORITY: Record<string, number> = {
 /**
  * 从多个品质中选择最高品质
  */
-export function getBestQuality(types?: Array<{ type: string; size: string }>): QualityLevel {
+export function getBestQuality(types?: Array<{ type: string; size?: string | null }>): QualityLevel {
   if (!types || types.length === 0) {
     return 'unknown'
   }

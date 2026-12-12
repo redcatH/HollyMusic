@@ -1,5 +1,6 @@
 import { beforeEach, afterEach, expect, it, vi } from 'vitest'
 import { useAuthStore } from '@/hooks/useAuth'
+import { useSiteSettingsStore } from '@/lib/store/site-settings-store'
 import { usePlayerStore } from '@/lib/store/player-store'
 import { getOfflineAudio } from '@/lib/offline-audio'
 import { toTrack } from '@/lib/types/player'
@@ -315,4 +316,25 @@ it('播放会话保存并恢复后，主队列和插播队列仍保留本地来�
 
 it('损坏的本地播放元数据不会被静默恢复成在线歌曲', () => {
   expect(parseTrack({ ...track, playback: { source: 'local', quality: 'invalid' } })).toBeNull()
+})
+
+it('启用直连后跳过中转预检，播放失败时从当前进度回退中转', async () => {
+  useAuthStore.setState({ authenticated: true, username: 'alice', offlineUsername: null })
+  const { settings } = useSiteSettingsStore.getState()
+  useSiteSettingsStore.setState({ settings: { ...settings, directPlayback: true } })
+  const url = 'https://cdn.example.com/a?sig=a%2Fb+C'
+  const request = vi.fn().mockResolvedValueOnce(Response.json({ success: true, data: { mode: 'direct', url, quality: '128k' } }))
+    .mockResolvedValueOnce(new Response(null, { headers: { 'x-holly-quality': '320k' } }))
+  vi.stubGlobal('fetch', request)
+  try {
+    await usePlayerStore.getState().loadStreamUrl(track, undefined, { startTime: 12 })
+    expect(request).toHaveBeenCalledTimes(1)
+    expect(request).toHaveBeenCalledWith('/api/music-url', expect.objectContaining({ method: 'POST' }))
+    expect(usePlayerStore.getState()).toMatchObject({ streamUrl: url, effectiveQuality: '128k' })
+    await usePlayerStore.getState().handleTrackError('跨域失败', 4)
+    expect(request).toHaveBeenCalledTimes(2)
+    expect(usePlayerStore.getState()).toMatchObject({ streamUrl: expect.stringMatching(/^\/api\/audio/), currentTime: 12 })
+  } finally {
+    useSiteSettingsStore.setState({ settings })
+  }
 })

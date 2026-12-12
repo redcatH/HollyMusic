@@ -37,6 +37,7 @@ jobs:
         run: |
           pnpm release:check
           pnpm test:release
+          pnpm api:check
       - name: Lint
         run: pnpm lint
       - name: Typecheck
@@ -49,6 +50,8 @@ jobs:
         run: |
           pnpm build
           pnpm -C frontend build
+      - name: Verify listener SDK and SQLite restore
+        run: pnpm test:listener
       - name: Verify native equalizer response and automation
         timeout-minutes: 2
         env:

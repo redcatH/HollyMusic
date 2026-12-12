@@ -19,8 +19,8 @@ vi.mock('@/lib/db', () => ({
   upsertMusicInfosInTransaction,
 }))
 vi.mock('@/lib/logger', () => ({ logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() } }))
-vi.mock('@/lib/music-core/music-search', async importOriginal => ({
-  ...await importOriginal<typeof import('@/lib/music-core/music-search')>(), search,
+vi.mock('@/lib/adapters/search', async importOriginal => ({
+  ...await importOriginal<typeof import('@/lib/adapters/search')>(), search,
 }))
 
 const { GET } = await import('./route')

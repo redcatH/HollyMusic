@@ -8,8 +8,7 @@ import { RemoteCoverImage } from '@/components/shared/RemoteCoverImage'
 import { getRecommendedPlaylists, getToplists } from '@/lib/api/discovery'
 import { getPlatformCatalog } from '@/lib/api/platforms'
 import { usePlatforms } from '@/hooks/usePlatforms'
-import type { CatalogItem } from '@/lib/server/platform-plugin-contract'
-import type { DiscoveryPlaylist, DiscoveryPlaylistSort, DiscoverySource, DiscoveryToplist } from '@/lib/services/discovery-service'
+import type { CatalogItem, DiscoveryPlaylist, DiscoveryPlaylistSort, DiscoverySource, DiscoveryToplist } from '@/lib/contracts'
 
 const CHANNELS: Array<{ source: DiscoverySource; label: string }> = [
   { source: 'tx', label: 'QQ 音乐' },

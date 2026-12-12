@@ -4,12 +4,9 @@
 
 import { apiGet } from './client'
 
-export interface LyricsData {
-  songId: string
-  lyric: string | null
-  tlyric: string | null
-  hasLyric: boolean
-}
+import type { LyricsData } from '@/lib/contracts'
+
+export type { LyricsData } from '@/lib/contracts'
 
 export function getLyrics(uid: string): Promise<LyricsData> {
   return apiGet<LyricsData>('lyrics', { id: uid })

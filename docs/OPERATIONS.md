@@ -16,13 +16,13 @@
    # 清理搜索缓存
    curl -X POST https://<你的域名>/api/admin/cache \
      -H "Content-Type: application/json" \
-     -H "Cookie: holly_user=admin; holly_sig=<你的签名>" \
+     -H "Cookie: holly_user=admin; holly_sv=<会话版本>; holly_sig=<你的签名>" \
      -d '{"type":"search"}'
 
    # 清理全部缓存（搜索 + URL + 音频磁盘）
    curl -X POST https://<你的域名>/api/admin/cache \
      -H "Content-Type: application/json" \
-     -H "Cookie: holly_user=admin; holly_sig=<你的签名>" \
+     -H "Cookie: holly_user=admin; holly_sv=<会话版本>; holly_sig=<你的签名>" \
      -d '{"type":"all"}'
    ```
 
@@ -58,3 +58,9 @@ A：已改为服务端磁盘缓存 + Range 代理方案，seek / 暂停 / 恢复
 
 **Q：开发模式下前端 5173 访问 API 报 401/CORS？**
 A：Vite dev server 已配置代理 `/api` → `localhost:3000`，确保后端 `pnpm dev` 正在运行；若用 `pnpm dev:web` 单独启动前端，需先启动后端。
+
+## 听众端上线验证
+
+- 使用 Node 24，在应用迁移、生成 Prisma Client 并完成 `pnpm build:all` 后执行 `pnpm test:listener`。它从空临时数据库运行迁移，用独立随机账号启动本机回环地址上的 standalone 服务，导入离线示例，验证登录、续页、权限、歌单、历史、收藏，再通过 SQLite backup 创建副本并从副本重新启动验证。脚本不会还原业务库，也不能代替实际备份演练。
+- 管理员读取 `GET /api/admin/cache` 的 `listener` 查看进程内搜索与取流请求量、失败数、成功比例（0 到 1）、平均和最大耗时（毫秒）。已通过参数校验的 Web 搜索、Web 与 Subsonic 共用的取流按内置平台分组，其他平台聚合到 other。取流只统计取得 HTTP 响应，含 HEAD，不代表整首播放成功。计数进程重启清零，缓存命中率仍看 memory。
+- 搜索响应含 `X-Request-Id`，音频响应使用 `x-holly-audio-request-id`。上线后对比相同平台与请求量下的失败比例和延迟，并实际验证真实音源、移动端后台续播、拖动和 Subsonic。异常时整体切回上一版镜像和配套前端。本次架构迁移没有新数据库迁移，勿单独替换 JS 兼容入口或删除 TS 适配器。

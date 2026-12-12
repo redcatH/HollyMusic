@@ -45,7 +45,7 @@ let cachedSecret: string | null = null
  *   杜绝用硬编码 fallback 签发可伪造 cookie。
  * - 开发环境保留 fallback + 告警，不影响本地体验。
  */
-function getAuthSecret(): string {
+export function getAuthSecret(): string {
   if (cachedSecret) return cachedSecret
   const secret = process.env.AUTH_SECRET
   if (secret && secret.length >= 32) {

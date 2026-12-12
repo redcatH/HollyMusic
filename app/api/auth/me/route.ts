@@ -4,6 +4,7 @@
  */
 
 import { NextRequest } from 'next/server'
+import type { MeResponse } from '@/lib/contracts'
 import { createErrorResponse, createSuccessResponse } from '@/lib/api-response'
 import { getAuthState } from '@/lib/services/user-context'
 import { getInitializationStatus } from '@/lib/services/initialization'
@@ -13,7 +14,7 @@ export async function GET(request: NextRequest) {
   try {
     const initialization = await getInitializationStatus()
     const state = await getAuthState(request)
-    const response = createSuccessResponse({
+    const response = createSuccessResponse<MeResponse>({
       authenticated: state.authenticated,
       username: state.user?.username ?? null,
       mustChangePassword: state.authenticated ? state.mustChangePassword : false,

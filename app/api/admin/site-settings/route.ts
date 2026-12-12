@@ -18,7 +18,7 @@ function failure(error: unknown) {
 export async function GET(request: NextRequest) {
   try {
     await requireAdmin(request)
-    const response = createSuccessResponse(await getSiteSettings())
+    const response = createSuccessResponse(await getSiteSettings(undefined, true))
     response.headers.set('Cache-Control', 'no-store')
     return response
   } catch (error) { return failure(error) }

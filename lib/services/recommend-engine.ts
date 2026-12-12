@@ -1,7 +1,7 @@
 /**
  * 推荐任务执行引擎（从 scripts/auto-recommend.mjs 抽取）
  *
- * 与脚本的区别：在服务端进程内运行，直接调 lib 函数（musicSearch.search + upsertMusicInfo
+ * 与脚本的区别：在服务端进程内运行，直接调 lib 函数（resolveSongSearch + upsertMusicInfo
  * + setRecommendedBatch），不需要 login/cookie/HTTP——脚本要登录是因为它是外部进程。
  *
  * 提示词参数化：config.promptSystem / config.promptUser 支持自定义，用 {{artist}} {{candidates}}
@@ -19,10 +19,7 @@ import { logger } from '@/lib/logger'
 import { callAI, extractJSON } from '@/lib/services/ai-helper'
 import type { MusicInfo } from '@/lib/types/music'
 import type { ArtistResult } from '@/lib/types/recommend-task'
-
-// music-search.js 是 ESM 导出的 JS 模块（search 用 this[source] 分发），照搬 search route 的 require 用法
-// eslint-disable-next-line @typescript-eslint/no-require-imports, @typescript-eslint/no-var-requires
-const musicSearch = require('@/lib/music-core/music-search')
+import { resolveSongSearch } from './song-search'
 
 // ============ 类型 ============
 export interface EngineConfig {
@@ -69,7 +66,8 @@ function songKey(s: SongWithUid): string {
 
 // 搜索 + 入库 + 拼 uid（照搬 app/api/search/route.ts 的 list 处理）
 async function searchAndEnrich(source: string, keyword: string, limit: number): Promise<SongWithUid[]> {
-  const result: { list: MusicInfo[] } = await musicSearch.search(source, keyword, 1, limit)
+  const provider = await resolveSongSearch(source, limit)
+  const result = await provider.read(keyword, 1)
   return Promise.all(
     result.list.map(async (mi) => {
       await upsertMusicInfo(mi).catch((e) => logger.warn('[recommend-engine] search upsert failed', e))

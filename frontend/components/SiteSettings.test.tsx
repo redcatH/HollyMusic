@@ -87,3 +87,32 @@ it('登录、手机首页、浏览器标题与 PWA 链接统一更新，空简�
   expect(container.querySelector('header span[title]')?.textContent).toBe('我的音乐')
   expect(container.querySelector('header .truncate')?.textContent).toBe('我的音乐')
 })
+
+it('直连默认关闭，显式保存后可关闭', async () => {
+  await render()
+  const toggle = container.querySelector<HTMLInputElement>('#site-direct')!
+  expect(toggle.checked).toBe(false)
+  await act(async () => toggle.click())
+  expect(save).not.toHaveBeenCalled()
+  await submit()
+  expect(save).toHaveBeenLastCalledWith({ ...DEFAULT_SITE_SETTINGS, directPlayback: true })
+  await act(async () => toggle.click())
+  await submit()
+  expect(save).toHaveBeenLastCalledWith({ ...DEFAULT_SITE_SETTINGS, directPlayback: false })
+})
+
+it('直链探测默认开启，保存关闭偏好且不向公共设置泄露', async () => {
+  await render()
+  const direct = container.querySelector<HTMLInputElement>('#site-direct')!
+  const probe = container.querySelector<HTMLInputElement>('#site-probe')!
+  expect(probe.checked).toBe(true)
+  expect(probe.disabled).toBe(true)
+  await act(async () => direct.click())
+  await act(async () => probe.click())
+  await submit()
+  expect(save).toHaveBeenLastCalledWith({ ...DEFAULT_SITE_SETTINGS, directPlayback: true, directPlaybackProbe: false })
+  expect(useSiteSettingsStore.getState().settings).not.toHaveProperty('directPlaybackProbe')
+  await act(async () => direct.click())
+  expect(probe.disabled).toBe(true)
+  expect(probe.checked).toBe(false)
+})

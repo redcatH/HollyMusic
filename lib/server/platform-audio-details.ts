@@ -9,7 +9,7 @@ const KUGOU_QUALITIES: Partial<Record<string, QualityType>> = {
 
 async function loadAudioDetails(music: MusicInfo): Promise<QualityInfo[]> {
   const signal = AbortSignal.timeout(2500)
-  if (music.source === 'tx' && /^[\w-]{1,64}$/.test(music.songmid)) {
+  if (music.source === 'tx' && /^[\w-]{1,64}$/.test(String(music.songmid))) {
     const response = await fetch('https://u.y.qq.com/cgi-bin/musicu.fcg', {
       signal, method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ comm: { ct: '19', cv: '1859', uin: '0' },
@@ -23,7 +23,7 @@ async function loadAudioDetails(music: MusicInfo): Promise<QualityInfo[]> {
     const hires = qualityFromBytes('flac24bit', file.size_hires)
     return [...(hires ? [hires] : []), ...qqExtendedQualities(file.size_new)]
   }
-  if (music.source === 'wy' && /^\d{1,24}$/.test(music.songmid)) {
+  if (music.source === 'wy' && /^\d{1,24}$/.test(String(music.songmid))) {
     const response = await fetch('https://music.163.com/api/song/music/detail/get?songId=' + music.songmid, { signal })
     if (!response.ok) throw new Error('网易音质详情请求失败')
     const body = await response.json()

@@ -11,6 +11,7 @@
  */
 
 import { NextRequest } from 'next/server'
+import type { TrackData, TrackQualities } from '@/lib/contracts'
 import { createSuccessResponse, createErrorResponse, ErrorCodes } from '@/lib/api-response'
 import { resolveMusicInfoById } from '@/lib/db'
 import { TRACK_QUALITY_BATCH_SIZE } from '@/lib/platform-qualities'
@@ -35,7 +36,7 @@ export async function GET(request: NextRequest) {
       return createErrorResponse('NOT_FOUND', `找不到歌曲信息: ${uid}`, 404)
     }
 
-    return createSuccessResponse({ uid, musicInfo })
+    return createSuccessResponse<TrackData>({ uid, musicInfo })
   } catch (error) {
     if (error instanceof AuthError) {
       return createErrorResponse('UNAUTHORIZED', error.message, 401)
@@ -62,7 +63,7 @@ export async function POST(request: NextRequest) {
       const musicInfo = await resolveMusicInfoById(uid)
       return [uid, musicInfo ? (await enrichAudioDetails(musicInfo)).types ?? [] : []] as const
     }))
-    return createSuccessResponse(Object.fromEntries(results))
+    return createSuccessResponse<TrackQualities>(Object.fromEntries(results))
   } catch (error) {
     if (error instanceof AuthError) return createErrorResponse('UNAUTHORIZED', error.message, 401)
     logger.error('[api/track POST] error:', error)

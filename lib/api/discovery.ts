@@ -1,5 +1,5 @@
 import { apiGet } from './client'
-import type { DiscoveryCollectionDetail, DiscoveryPlaylist, DiscoveryPlaylistFilter, DiscoverySource, DiscoveryToplist } from '@/lib/services/discovery-service'
+import type { DiscoveryCollectionDetail, DiscoveryPlaylist, DiscoveryPlaylistFilter, DiscoverySource, DiscoveryToplist } from '@/lib/contracts'
 
 export function getToplists(source: DiscoverySource = 'tx'): Promise<DiscoveryToplist[]> {
   return apiGet('discover/toplists', { source })

@@ -15,7 +15,7 @@
 ```
 music-core/
 ├── index.js                   # Main entry point - exports simulator class
-├── music-search.js            # Music search API implementation
+├── music-search.js            # CommonJS compatibility entry only
 ├── weapi.js                   # WeAPI encryption/signing
 ├── wy-eapi.js                 # NetEase EAPI wrapper
 └── request.js                 # HTTP request wrapper
@@ -25,7 +25,7 @@ music-core/
 
 | Task | File | Notes |
 |------|------|-------|
-| Music search | music-search.js | 20KB, main search logic |
+| Music search | ../adapters/search/ | TypeScript providers, CJS bridge in music-search.js |
 | WeAPI crypto | weapi.js | Request encryption |
 | EAPI wrapper | wy-eapi.js | NetEase EAPI calls |
 | HTTP requests | request.js | Axios wrapper |

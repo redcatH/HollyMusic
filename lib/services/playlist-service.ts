@@ -7,39 +7,11 @@
 
 import { PrismaClient, Prisma } from '../generated/prisma'
 import { logger } from '../logger'
-import type { MusicInfo } from '../types/music'
+import type { MusicInfo, PlaylistDetail, PlaylistEntryItem, PlaylistSummary } from '@/lib/contracts'
+
+export type { PlaylistDetail, PlaylistEntryItem, PlaylistSummary } from '@/lib/contracts'
 
 const prisma = new PrismaClient()
-
-export interface PlaylistSummary {
-  id: number
-  name: string
-  comment: string | null
-  owner: string | null
-  username: string
-  isPublic: boolean
-  songCount: number
-  duration: number | null
-  /** 用户自定义封面；当前未提供上传入口，预留给后续封面管理功能。 */
-  coverArt: string | null
-  /** 未设置自定义封面时，用于展示歌单第一首歌的封面。 */
-  coverSongUid: string | null
-  createdAt: string
-}
-
-export interface PlaylistEntryItem {
-  id: number
-  position: number
-  songId: string
-  musicInfo: MusicInfo | null
-  addedAt: string
-  addedBy: string | null
-}
-
-export interface PlaylistDetail extends PlaylistSummary {
-  entries: PlaylistEntryItem[]
-  allowedUsers: string[]
-}
 
 export interface PlaylistCoverData {
   coverArt: string | null

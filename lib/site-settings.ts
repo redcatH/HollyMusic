@@ -2,6 +2,7 @@
 export interface SiteSettings {
   name: string
   description: string
+  directPlayback?: boolean
 }
 
 export const DEFAULT_SITE_SETTINGS: Readonly<SiteSettings> = Object.freeze({
@@ -28,7 +29,26 @@ export function parseSiteSettings(value: unknown): SiteSettings {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new SiteSettingsError('站点设置格式无效')
   const record = value as Record<string, unknown>
   return {
+    ...(record.directPlayback === true ? { directPlayback: true } : {}),
     name: validateText(record.name, '站点名称', SITE_NAME_MAX_LENGTH, true),
     description: validateText(record.description, '站点简介', SITE_DESCRIPTION_MAX_LENGTH, false),
   }
+}
+
+export interface AdminSiteSettings extends SiteSettings {
+  directPlaybackProbe?: boolean
+}
+
+export const DEFAULT_PLAYBACK_SETTINGS = { directPlayback: false, directPlaybackProbe: true } as const
+
+/** 旧客户端缺少该字段时保留数据库值，避免编辑名称意外改变播放策略。 */
+export function parseAdminSiteSettings(value: unknown): AdminSiteSettings {
+  const settings: AdminSiteSettings = parseSiteSettings(value)
+  for (const key of ['directPlayback', 'directPlaybackProbe'] as const) {
+    const option = (value as Record<string, unknown>)[key]
+    if (option === undefined) continue
+    if (typeof option !== 'boolean') throw new SiteSettingsError('直连设置必须是布尔值')
+    settings[key] = option
+  }
+  return settings
 }

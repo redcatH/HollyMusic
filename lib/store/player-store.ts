@@ -7,7 +7,8 @@
 import { create } from 'zustand'
 import { toTrack, type Track, type PlaybackMode } from '@/lib/types/player'
 import type { QualityType } from '@/lib/types/music'
-import { buildAudioUrl, getTrackByUid } from '@/lib/api/music'
+import { useSiteSettingsStore } from '@/lib/store/site-settings-store'
+import { buildAudioUrl, getTrackByUid, resolvePlayback } from '@/lib/api/music'
 import { resolveQuality, nextLowerQuality, QUALITY_ORDER, isQuality } from '@/lib/quality-options'
 import { PLAYBACK_ATTEMPTS_HEADER, PLAYBACK_AUDIO_SPEC_HEADER, PLAYBACK_CANDIDATES_FAILED, PLAYBACK_ERROR_HEADER, PLAYBACK_QUALITY_HEADER, PLAYBACK_REQUEST_ID_HEADER } from '@/lib/playback-protocol'
 import { detectCodecCap, capQuality } from '@/lib/codec-support'
@@ -103,7 +104,7 @@ interface PlayerStore {
 
   // 核心动作
   playTrack: (track: Track, queue?: Track[], options?: { offline?: boolean; quality?: QualityType; queueIndex?: number }) => Promise<void>
-  loadStreamUrl: (track: Track, forceQuality?: QualityType, options?: { startTime?: number; autoplay?: boolean; offline?: boolean }) => Promise<void>
+  loadStreamUrl: (track: Track, forceQuality?: QualityType, options?: { startTime?: number; autoplay?: boolean; proxyOnly?: boolean; offline?: boolean }) => Promise<void>
   /** 只恢复显示状态；用户点击播放时才加载音频，不计入一次新播放。 */
   restorePlayback: (session: PlaybackSession | null) => void
   /** 通过 uid 反查并播放（分享链接 ?uid= 自动播放用） */
@@ -244,7 +245,23 @@ export const usePlayerStore = create<PlayerStore>((set, get) => {
     let streamUrl = buildAudioUrl(track.uid, eff, { surround })
     let effectiveAudioSpec: string | null = null
     let candidatesFailed = false
-    if (!local && !offline && !selection.signal.aborted && typeof window !== 'undefined') {
+    const online = !local && !offline && !selection.signal.aborted && typeof window !== 'undefined'
+    let direct = false
+    if (online && !options?.proxyOnly && useSiteSettingsStore.getState().settings.directPlayback) {
+      try {
+        const signal = AbortSignal.any([selection.signal, AbortSignal.timeout(27_000)])
+        const result = await resolvePlayback({ uid: track.uid, quality: eff, surround }, signal)
+        if (result.mode === 'direct' && isQuality(result.quality)
+          && (/^https:\/\//i.test(result.url) || (window.location.protocol === 'http:' && /^http:\/\//i.test(result.url)))) {
+          direct = true
+          streamUrl = result.url
+          eff = result.quality
+        }
+      } catch {
+        if (!selection.signal.aborted) logger.warn('[player] 直连解析失败，改用中转')
+      }
+    }
+    if (online && !direct && !selection.signal.aborted) {
       try {
         const signal = AbortSignal.any([selection.signal, AbortSignal.timeout(27_000)])
         const response = await fetch(streamUrl, { method: 'HEAD', cache: 'no-store', signal })
@@ -347,6 +364,10 @@ export const usePlayerStore = create<PlayerStore>((set, get) => {
       return
     }
     const { currentTrack, effectiveQuality, streamUrl } = get()
+    if (currentTrack && streamUrl && /^https?:\/\//i.test(streamUrl)) {
+      await get().loadStreamUrl(currentTrack, undefined, { proxyOnly: true, startTime: get().currentTime })
+      return
+    }
     const offline = typeof navigator !== 'undefined' && !navigator.onLine
     if (currentTrack && effectiveQuality && streamUrl?.startsWith('/api/audio?')
       && (errCode === 2 || (offline && errCode !== 1))) {

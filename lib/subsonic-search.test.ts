@@ -40,10 +40,10 @@ vi.mock('./logger', () => ({
   logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }))
 
-// handleSearch 内部动态 import 该模块（真实实现会打音源 API，必须 mock）
-vi.mock('./music-core/music-search', () => ({
+// 统一搜索适配器（真实实现会打音源 API，必须 mock）
+vi.mock('./adapters/search', () => ({
   search: vi.fn(async () => ({ list: [] })),
-  default: undefined,
+  getSearchPageSize: (_source: string, limit: number) => limit,
 }))
 
 function req(query: string): NextRequest {
@@ -108,7 +108,7 @@ describe('handleSearch — 空 query（客户端"随便听听"预加载）', () 
     expect(body['subsonic-response'].status).toBe('ok')
     expect(body['subsonic-response'].searchResult3.song).toHaveLength(2)
     // 关键契约：不打音源、不碰缓存
-    const { search } = await import('./music-core/music-search')
+    const { search } = await import('./adapters/search')
     expect(search).not.toHaveBeenCalled()
     expect(getRandomMusicInfoList).toHaveBeenCalledWith(500, ['wy', 'kg']) // songCount=1000 → clamp 500
     expect(searchCache.get).not.toHaveBeenCalled()
@@ -120,7 +120,7 @@ describe('handleSearch — 空 query（客户端"随便听听"预加载）', () 
     const res = await handleSearch(req('?query=%20%20&f=json'))
     const body = JSON.parse(await res.text())
     expect(body['subsonic-response'].searchResult3.song).toEqual([])
-    const { search } = await import('./music-core/music-search')
+    const { search } = await import('./adapters/search')
     expect(search).not.toHaveBeenCalled()
   })
 
@@ -151,7 +151,7 @@ describe('handleSearch — 非空 query（聚合搜索，行为保持不变）',
   })
 
   it('上游请求模式与现状一致：每源 1 次、第 1 页、固定 10 条；结果写缓存', async () => {
-    const { search } = await import('./music-core/music-search')
+    const { search } = await import('./adapters/search')
     vi.mocked(search).mockImplementation(async (_src: string, _q: string, page: number, limit: number) => ({
       list: Array.from({ length: limit }, (_, i) => ({ ...sourceSong('s' + page + i) })),
     }) as never)
@@ -172,7 +172,7 @@ describe('handleSearch — 非空 query（聚合搜索，行为保持不变）',
   })
 
   it('所需渠道同时请求，按配置顺序返回而非完成顺序', async () => {
-    const { search } = await import('./music-core/music-search')
+    const { search } = await import('./adapters/search')
     const pending = new Map<string, (value: { list: ReturnType<typeof sourceSong>[] }) => void>()
     vi.mocked(search).mockImplementation((source: string) => new Promise(resolve => {
       pending.set(source, resolve)
@@ -193,7 +193,7 @@ describe('handleSearch — 非空 query（聚合搜索，行为保持不变）',
   })
 
   it('渠道失败时继续从后续渠道补足结果', async () => {
-    const { search } = await import('./music-core/music-search')
+    const { search } = await import('./adapters/search')
     vi.mocked(getSearchSources).mockReturnValue(['wy', 'kg', 'tx'])
     vi.mocked(search).mockImplementation(async (source: string) => {
       if (source === 'wy') throw new Error('渠道超时')
@@ -209,7 +209,7 @@ describe('handleSearch — 非空 query（聚合搜索，行为保持不变）',
   })
 
   it('入库失败时不缓存无法播放的歌曲', async () => {
-    const { search } = await import('./music-core/music-search')
+    const { search } = await import('./adapters/search')
     vi.mocked(search).mockResolvedValue({ list: [sourceSong('测试')] } as never)
     vi.mocked(upsertMusicInfosInTransaction).mockRejectedValueOnce(new Error('database error'))
 
@@ -228,12 +228,12 @@ describe('handleSearch — 非空 query（聚合搜索，行为保持不变）',
     expect(body['subsonic-response'].searchResult3.song).toEqual([{ id: 'cached' }])
     expect(searchCache.get).toHaveBeenCalledWith(expect.stringMatching(/^subsonic-search:v3:/))
 
-    const { search } = await import('./music-core/music-search')
+    const { search } = await import('./adapters/search')
     expect(search).not.toHaveBeenCalled()
   })
 
   it.each(['tx', 'wy', 'kw', 'kg', 'mg'])('`%s:` 仅请求指定渠道，且去掉前缀', async source => {
-    const { search } = await import('./music-core/music-search')
+    const { search } = await import('./adapters/search')
     vi.mocked(search).mockResolvedValue({ list: [sourceSong('风说')] } as never)
 
     await handleSearch(req(`?query=${source}%3A%E9%A3%8E%E8%AF%B4&f=json`))

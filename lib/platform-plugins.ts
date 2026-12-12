@@ -1,4 +1,6 @@
-import type { SourceType } from '@/lib/types/music'
+import type { PluginCapability, PublicPlatform, SourceType } from '@/lib/contracts'
+
+export type { PluginCapability, PublicPlatform } from '@/lib/contracts'
 
 export const PLATFORM_IDS = ['tx', 'wy', 'kw', 'kg', 'mg', 'qs'] as const
 export const BUILTIN_PLATFORM_IDS = ['tx', 'wy', 'kw', 'kg', 'mg'] as const
@@ -6,9 +8,8 @@ export const PLATFORM_NAMES: Record<string, string> = { tx: 'QQ 音乐', wy: '�
 export const PLUGIN_CAPABILITIES = {
   searchSongs: '单曲搜索', searchPlaylists: '歌单搜索', listPlaylistCategories: '歌单分类', listPlaylists: '推荐歌单',
   getPlaylist: '歌单详情', listCharts: '榜单列表', getChart: '榜单详情', listRadioStations: '漫游电台', getRadioTracks: '漫游曲目',
-} as const
+} as const satisfies Record<PluginCapability, string>
 
-export type PluginCapability = keyof typeof PLUGIN_CAPABILITIES
 export const CAPABILITY_IDS = Object.keys(PLUGIN_CAPABILITIES) as PluginCapability[]
 export const MAX_PLUGIN_BYTES = 256 * 1024
 
@@ -25,14 +26,6 @@ export interface PluginManifest {
   name: string
   version: string
   platforms: PluginPlatform[]
-}
-
-export interface PublicPlatform {
-  id: SourceType
-  name: string
-  capabilities: PluginCapability[]
-  pluginCapabilities?: PluginCapability[]
-  playable?: boolean
 }
 
 export interface PluginInput {

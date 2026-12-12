@@ -124,3 +124,16 @@ it('酷狗尾页缺失不能被误判为已经加载全部', async () => {
   vi.mocked(request.simpleFetch).mockResolvedValue({ error_code: 0, data: { total: 30, lists: [] } })
   expect(await musicSearch.kg.search('测试', 2, 30)).toMatchObject({ hasMore: false, nextPage: null })
 })
+
+it('网易缺少大小时保持原始 null，且兼容入口与 TS 适配器共用分页规则', async () => {
+  vi.mocked(request.simpleFetch).mockResolvedValue({ code: 200, data: {
+    totalCount: 1, resources: [{ baseInfo: { simpleSongData: {
+      id: 88, name: 'sample', privilege: { maxbr: 320000 },
+    } } }],
+  } })
+  const { search } = musicSearch
+  const result = await search('wy', 'sample')
+  expect(result.limit).toBe(20)
+  expect(result.list[0].types).toEqual([{ type: '128k', size: null }, { type: '320k', size: null }])
+  await expect(search('constructor', 'sample')).rejects.toThrow('不支持的音源')
+})

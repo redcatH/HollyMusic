@@ -2,10 +2,12 @@
 
 [返回项目首页](../README.md)
 
+开发面向普通听众的手机客户端时，从[听众端接入指南](LISTENER-API.md)开始。使用现有 Subsonic 客户端时，直接参考下方协议说明。
+
 后端为 Next.js App Router，所有接口前缀 `/api`（Subsonic 协议走 `/rest`）。
 
 - **统一响应格式**：`{ success: boolean, data?: T, error?: { code, message } }`
-- **鉴权**：签名 Cookie（`holly_user` + `holly_sig`）。除分享落地页链路（`share` / `audio` / `cover`）与 `auth`、`health` 外，其余 `/api/*` 均需登录；`/rest/*` 为 Subsonic token 独立认证
+- **鉴权**：登录和改密后保存并回传完整的签名 Cookie（`holly_user` + `holly_sv` + `holly_sig`）。分享试听链路（`share` / `audio` / `cover`）允许匿名访问；受保护的听众接口见 [OpenAPI](listener.openapi.json)。`/rest/*` 使用独立的 Subsonic 认证。
 
 ## 对外接口
 

@@ -3,14 +3,9 @@
  */
 
 import { apiGet, apiPost, apiDelete } from './client'
-import type { MusicInfo } from '@/lib/types/music'
+import type { FavoriteSong } from '@/lib/contracts'
 
-export interface FavoriteSong {
-  songId: string
-  source: string | null
-  starredAt: string
-  musicInfo: MusicInfo | null
-}
+export type { FavoriteSong } from '@/lib/contracts'
 
 export function listFavorites(
   limit = 200,

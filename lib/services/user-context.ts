@@ -7,12 +7,14 @@
 
 import { NextRequest } from 'next/server'
 import { PrismaClient } from '../generated/prisma'
+import { verifyAccess } from './device-session'
 import { verifySession } from './auth'
 import { logger } from '../logger'
 
 const prisma = new PrismaClient()
 
 export interface RequestUser {
+  deviceId?: string
   id: number
   username: string
 }
@@ -67,6 +69,13 @@ export function isAdmin(username: string | null | undefined): boolean {
  *    不再像旧逻辑那样经 getOrCreateUserByName 自动重建无密码行。
  */
 export async function getAuthState(request: NextRequest): Promise<AuthState> {
+  const authorization = request.headers?.get('authorization')
+  if (authorization && /^Bearer(?:\s|$)/i.test(authorization)) {
+    const device = await verifyAccess(authorization)
+    if (!device) return { authenticated: false, user: null, mustChangePassword: false }
+    const { id, username, mustChangePassword } = device.user
+    return { authenticated: true, user: { id, username, deviceId: device.deviceId }, mustChangePassword }
+  }
   const session = verifySession(request)
   if (!session.authenticated || !session.username) {
     return { authenticated: false, user: null, mustChangePassword: false }
@@ -97,6 +106,9 @@ export async function requireUser(request: NextRequest): Promise<RequestUser> {
   if (!state.authenticated || !state.user) {
     throw new AuthError()
   }
+  if (state.user.deviceId && state.mustChangePassword && request.nextUrl.pathname !== '/api/auth/change-password') {
+    throw new AuthError('请先修改密码')
+  }
   return state.user
 }
 
@@ -106,7 +118,7 @@ export async function requireUser(request: NextRequest): Promise<RequestUser> {
  */
 export async function requireAdmin(request: NextRequest): Promise<RequestUser> {
   const user = await requireUser(request)
-  if (!isAdmin(user.username)) {
+  if (user.deviceId || !isAdmin(user.username)) {
     throw new ForbiddenError()
   }
   return user

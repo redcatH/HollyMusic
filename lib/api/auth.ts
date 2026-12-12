@@ -2,14 +2,9 @@
  * 鉴权 API 客户端
  */
 
-export interface MeResponse {
-  authenticated: boolean
-  username: string | null
-  mustChangePassword: boolean
-  setupRequired: boolean
-  setupRecoveryRequired: boolean
-  setupTokenRequired: boolean
-}
+import type { LoginData, MeResponse } from '@/lib/contracts'
+
+export type { MeResponse } from '@/lib/contracts'
 
 /**
  * 获取当前会话状态。
@@ -38,7 +33,7 @@ export async function setup(password: string, confirmPassword: string, setupToke
   }
 }
 
-export async function login(username: string, password: string): Promise<{ username: string; mustChangePassword: boolean }> {
+export async function login(username: string, password: string): Promise<LoginData['user']> {
   const res = await fetch('/api/auth/login', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -48,7 +43,7 @@ export async function login(username: string, password: string): Promise<{ usern
   if (!res.ok || !json.success) {
     throw new Error(json.error?.message || '登录失败')
   }
-  return json.data.user as { username: string; mustChangePassword: boolean }
+  return json.data.user as LoginData['user']
 }
 
 export async function logout(): Promise<void> {

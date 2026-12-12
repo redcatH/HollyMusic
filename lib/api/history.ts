@@ -3,14 +3,9 @@
  */
 
 import { apiGet, apiPost, apiDelete } from './client'
-import type { MusicInfo } from '@/lib/types/music'
+import type { HistoryEntry, MusicInfo } from '@/lib/contracts'
 
-export interface HistoryEntry {
-  id: number
-  songId: string | null
-  musicInfo: MusicInfo | null
-  playedAt: string
-}
+export type { HistoryEntry } from '@/lib/contracts'
 
 export function listHistory(
   limit = 100,

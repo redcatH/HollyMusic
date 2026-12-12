@@ -91,7 +91,7 @@ export function PlayerBar({ audio, onAudioElement, onOpenEqualizer }: PlayerBarP
   useKeyboardShortcuts()
 
   useEffect(() => {
-    if (!isReady || !isPlaying || isFetchingUrl || !streamUrl || streamUrl.startsWith('blob:')) return
+    if (!isReady || !isPlaying || isFetchingUrl || !streamUrl?.startsWith('/api/audio?')) return
     if (!authenticated || !username || authLoading || mustChangePassword || !navigator.onLine) return
     const timer = setTimeout(() => {
       const auth = useAuthStore.getState()
@@ -132,7 +132,7 @@ export function PlayerBar({ audio, onAudioElement, onOpenEqualizer }: PlayerBarP
       } else {
         captureRef.current?.cancel()
         const capture = auth.authenticated && auth.username && !auth.loading && !auth.mustChangePassword
-          && navigator.onLine
+          && navigator.onLine && streamUrl.startsWith('/api/audio?')
           ? preparePlaybackResponse(auth.username, streamUrl, getOfflineCacheLimit(auth.username)) : null
         captureRef.current = capture
         if (capture) {

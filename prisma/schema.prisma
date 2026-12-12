@@ -118,6 +118,7 @@ model MusicInfo {
 }
 
 model User {
+  devices DeviceSession[]
   id             Int      @id @default(autoincrement())
   username       String   @unique
   subsonicSecret String?  // optional plain secret for t verification (md5(secret+s))
@@ -138,6 +139,31 @@ model User {
   favoritePlaylists FavoritePlaylist[]
   playlists Playlist[]
   playlistAllowedUsers PlaylistAllowedUser[]
+}
+
+/// 原生听众客户端。删除设备时一并移除其刷新令牌历史。
+model DeviceSession {
+  id             String   @id @default(uuid())
+  userId         Int
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  sessionVersion Int
+  name           String
+  createdAt      DateTime @default(now())
+  refreshedAt    DateTime @default(now())
+  expiresAt      DateTime
+  tokens         DeviceRefresh[]
+
+  @@index([userId, expiresAt])
+  @@index([expiresAt])
+}
+
+model DeviceRefresh {
+  digest    String        @id
+  sessionId String
+  session   DeviceSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  used      Boolean       @default(false)
+
+  @@index([sessionId])
 }
 
 model Favorite {

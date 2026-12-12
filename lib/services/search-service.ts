@@ -2,13 +2,10 @@ import { searchCache } from '@/lib/cache-manager'
 import { getSearchCacheTTL } from '@/lib/cache-config'
 import { getStorageSongmidForMusicInfo, upsertMusicInfosInTransaction } from '@/lib/db'
 import { logger } from '@/lib/logger'
-import * as musicSearch from '@/lib/music-core/music-search'
-import type { SearchResultData } from '@/lib/api/search'
-import type { SearchResult, SourceType } from '@/lib/types/music'
-import { BUILTIN_PLATFORM_IDS } from '@/lib/platform-plugins'
+import type { SearchResultData, SourceType } from '@/lib/contracts'
 import { PluginError } from '@/lib/server/platform-plugin-contract'
-import { getPluginPage, persistPluginSongs } from './platform-catalog'
-import type { MusicInfo } from '@/lib/types/music'
+import { persistPluginSongs, getPluginBinding } from './platform-catalog'
+import { resolveSongSearch } from './song-search'
 
 const pendingPages = new Map<string, Promise<SearchResultData>>()
 
@@ -16,17 +13,14 @@ export class SearchStorageError extends Error {}
 
 /** Web 搜索服务：同一页共享上游请求和入库事务，只有成功数据才能缓存。 */
 export async function searchSongs(source: SourceType, keyword: string, page: number, requestedLimit: number, continuation?: string): Promise<SearchResultData> {
-  const pluginLimit = Math.min(requestedLimit, 30)
-  const plugin = await getPluginPage(source, 'searchSongs', { keyword, limit: pluginLimit }, page, undefined, continuation)
-  if (plugin) {
-    const list = await persistPluginSongs(plugin.items as MusicInfo[])
-    return { source, page, limit: pluginLimit, list, total: plugin.total ?? list.length, totalKnown: plugin.total !== undefined,
-      allPage: plugin.total === undefined ? page : Math.ceil(plugin.total / pluginLimit), hasMore: plugin.hasMore,
-      nextPage: plugin.hasMore ? page + 1 : null, nextCursor: plugin.continuation }
+  const revision = await getPluginBinding(source, 'searchSongs')
+  if (continuation && !revision) throw new PluginError('平台内容已变更，请重新搜索', 409)
+  const provider = await resolveSongSearch(source, requestedLimit, revision)
+  if (provider.kind === 'plugin') {
+    const result = await provider.read(keyword, page, continuation)
+    return { ...result, list: await persistPluginSongs(result.list) }
   }
-  if (continuation) throw new PluginError('平台内容已变更，请重新搜索', 409)
-  if (!(BUILTIN_PLATFORM_IDS as readonly string[]).includes(source)) throw new PluginError('此平台的单曲搜索暂未启用')
-  const limit = musicSearch.getSearchPageSize(source, requestedLimit)
+  const { limit } = provider
   const key = `search:v3:${source}:${encodeURIComponent(keyword)}:${page}:${limit}`
   const cached = searchCache.get(key) as SearchResultData | null
   if (cached) return cached
@@ -34,7 +28,7 @@ export async function searchSongs(source: SourceType, keyword: string, page: num
   if (existing) return existing
 
   const pending = (async () => {
-    const result: SearchResult = await musicSearch.search(source, keyword, page, limit)
+    const result = await provider.read(keyword, page)
     try {
       await upsertMusicInfosInTransaction(result.list)
     } catch (error) {

@@ -75,7 +75,7 @@ export function resolveQuality(preference: QualityType, types?: QualityInfo[]): 
 
 /** 取某音质在 types 中的文件大小（无则 undefined），供 UI 展示 */
 export function getSizeOf(types: QualityInfo[] | undefined, q: QualityType): string | undefined {
-  return types?.find(t => t.type === q)?.size
+  return types?.find(t => t.type === q)?.size ?? undefined
 }
 
 /**

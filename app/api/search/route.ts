@@ -6,6 +6,7 @@
  * 结果会入库（带 checksum 去重）并附加对外 uid，使前端可直接调封面/歌词/收藏。
  */
 
+import { randomUUID } from 'node:crypto'
 import { NextRequest } from 'next/server'
 import { createSuccessResponse, createErrorResponse, ErrorCodes } from '@/lib/api-response'
 import { logger } from '@/lib/logger'
@@ -13,9 +14,17 @@ import { requireUser, AuthError } from '@/lib/services/user-context'
 import { searchSongs, SearchStorageError } from '@/lib/services/search-service'
 import type { SourceType } from '@/lib/types/music'
 import { isPlatformId } from '@/lib/platform-plugins'
+import { observeListener } from '@/lib/server/listener-metrics'
 import { PluginError } from '@/lib/server/platform-plugin-contract'
 
 export async function GET(request: NextRequest) {
+  const requestId = randomUUID()
+  const response = await handleSearch(request, requestId)
+  response.headers.set('X-Request-Id', requestId)
+  return response
+}
+
+async function handleSearch(request: NextRequest, requestId: string) {
   try {
     await requireUser(request) // 未登录 → AuthError → 401
 
@@ -47,14 +56,15 @@ export async function GET(request: NextRequest) {
 
     const cursor = searchParams.get('cursor') || undefined
     if ((cursor?.length ?? 0) > 256) return createErrorResponse(ErrorCodes.INVALID_PARAMS, '续页参数无效', 400)
-    return createSuccessResponse(await searchSongs(source, keyword, page, limit, cursor))
+    return await observeListener('search', source, async () =>
+      createSuccessResponse(await searchSongs(source, keyword, page, limit, cursor)))
   } catch (error) {
     if (error instanceof PluginError) return createErrorResponse(ErrorCodes.SOURCE_NOT_SUPPORTED, error.message, error.status)
     if (error instanceof SearchStorageError) return createErrorResponse(ErrorCodes.INTERNAL_ERROR, error.message, 500)
     if (error instanceof AuthError) {
       return createErrorResponse('UNAUTHORIZED', error.message, 401)
     }
-    logger.error('搜索失败:', error)
+    logger.error('搜索失败:', { requestId, error })
     return createErrorResponse(
       ErrorCodes.SEARCH_FAILED,
       error instanceof Error ? error.message : '搜索失败',

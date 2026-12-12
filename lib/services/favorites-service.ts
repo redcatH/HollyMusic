@@ -11,16 +11,11 @@ import { Prisma, PrismaClient, type Favorite } from '../generated/prisma'
 import { starItems, unstarItems, listFavorites } from '../favorites'
 import { getStorageSongmidForMusicInfo } from '../db'
 import { logger } from '../logger'
-import type { MusicInfo } from '../types/music'
+import type { FavoriteSong, MusicInfo } from '@/lib/contracts'
+
+export type { FavoriteSong } from '@/lib/contracts'
 
 const prisma = new PrismaClient()
-
-export interface FavoriteSong {
-  songId: string
-  source: string | null
-  starredAt: string
-  musicInfo: MusicInfo | null
-}
 
 /**
  * 解析 song id（source-songmid）中的 source 平台。
