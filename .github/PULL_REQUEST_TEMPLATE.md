@@ -1,35 +1,23 @@
-## 变更说明
+## Summary / 变更说明
 
-<!-- 感谢你的贡献！请填写以下内容，便于 review。 -->
+<!-- What changed, why, and who is affected? 改了什么、为什么改、影响哪些用户？ -->
 
-### 变更类型
+## Related issues / 关联问题
 
-- [ ] 🐛 Bug 修复（fix）
-- [ ] ✨ 新功能（feat）
-- [ ] 📝 文档（docs）
-- [ ] ♻️ 重构（refactor）
-- [ ] ⚡ 性能优化（perf）
-- [ ] 🎨 样式（style）
-- [ ] ✅ 测试（test）
-- [ ] 🔧 构建 / 工具 / 依赖（chore）
+<!-- Closes #123 -->
 
-### 变更描述
+## Verification / 验证方式
 
-<!-- 这个 PR 做了什么？为什么需要这个变更？ -->
+<!-- Include commands, results, skipped checks and screenshots for UI changes.
+列出命令、结果与跳过的检查，界面改动请附截图。 -->
 
-### 关联 Issue
+## Checklist / 检查清单
 
-<!-- 关联的 Issue 号，如 Closes #123 -->
+- [ ] The title follows Conventional Commits. 标题符合约定式提交。
+- [ ] Relevant lint, type checks and tests passed. 已通过适用的 lint、类型检查和测试。
+- [ ] Documentation matches the change in both languages where applicable. 已同步相关双语文档。
+- [ ] Schema changes include migrations. 数据库结构变更已附迁移。
+- [ ] API, Subsonic and LX compatibility changes are explained and tested. 已说明并测试涉及 API、Subsonic 和 LX 的兼容性变更。
+- [ ] Logs and screenshots contain no secrets or personal data. 日志和截图已脱敏。
 
-### 测试方式
-
-<!-- 如何验证这个变更？附上截图 / 录屏更佳 -->
-
-### 检查清单
-
-- [ ] 代码通过 `pnpm lint`
-- [ ] 代码通过 `pnpm typecheck`
-- [ ] 如有数据库 schema 变更，已创建 Prisma migration
-- [ ] 如新增 API，遵循统一响应格式 `{ success, data?, error? }`
-- [ ] 未修改 `lx-env-simulator/` 与 `lx-music-desktop-master/` 核心逻辑
-- [ ] commit message 遵循约定式提交
+<!-- Mark unrelated items N/A. 不适用项请标注 N/A。 -->
