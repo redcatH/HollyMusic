@@ -1,33 +1,35 @@
-name: ✨ 功能建议
-description: 提出一个新功能或改进建议
+name: Feature request / 功能建议
+description: Suggest an improvement / 提出一个新功能或改进建议
 title: "[Feature] "
 labels: ["enhancement"]
 body:
   - type: markdown
     attributes:
       value: |
-        感谢你的建议！提交前请先搜索是否已有相同 Issue。
+        Search existing issues first. English or Chinese is welcome. Redact secrets and private data.
+        请先搜索已有问题，可用中文或英文填写。请移除密钥、订阅地址和个人信息。
+        [Report vulnerabilities privately / 私下报告漏洞](https://github.com/redcatH/HollyMusic/blob/main/SECURITY.md)
   - type: textarea
     id: problem
     attributes:
-      label: 要解决的问题
-      description: 这个功能是为了解决什么痛点？当前有什么不便？
+      label: Problem / 要解决的问题
+      description: What is difficult today? / 这个功能是为了解决什么痛点？当前有什么不便？
     validations:
       required: true
   - type: textarea
     id: solution
     attributes:
-      label: 期望的方案
-      description: 你希望怎么实现？交互流程是怎样的？
+      label: Proposed solution / 期望的方案
+      description: How should it work? / 你希望怎么实现？交互流程是怎样的？
     validations:
       required: true
   - type: textarea
     id: alternatives
     attributes:
-      label: 备选方案
-      description: 你考虑过的其他方案
+      label: Alternatives / 备选方案
+      description: What else have you tried? / 你考虑过的其他方案
   - type: textarea
     id: context
     attributes:
-      label: 补充信息
-      description: 截图、参考链接、其他上下文
+      label: Additional context / 补充信息
+      description: Include examples or references / 截图、参考链接、其他上下文

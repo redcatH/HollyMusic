@@ -1,17 +1,15 @@
-# GitHub Copilot 使用说明（为本项目定制）
+# Holly Music 仓库协作说明
 
-下面的说明用于引导 GitHub Copilot / Copilot Chat 在本仓库中给出更准确、有用的代码建议。内容以中文为主，针对本仓库的结构、约定和常见任务给出明确上下文与提示示例。
-
----
+对话过程必须使用中文。修改子目录时一并阅读其中的 AGENTS.md。
 
 ## 项目概览
 
-- 本项目基于 Next.js（app 目录）与 TypeScript，前端使用 React 19、TailwindCSS；核心目录：`app/`、`components/`、`lib/`、`hooks/`、`public/`、`custom-sources/`、`lx-env-simulator/` 等。
-- 主要关注点：音乐源聚合、播放控制、下载与代理请求，部分模拟器与历史兼容代码位于 `lx-env-simulator/` 
-- 功能参考关注点： 主要参考协议以及用来实现 lx-env-simulator `lx-music-desktop-master/`。
-- 技术栈：Next.js 16、React 19、TypeScript 5、Prisma（SQLite）、Tailwind CSS v4、zustand。
+- Web 页面与路由在 `frontend/src/`（Vite、React 19、React Router、Tailwind CSS v4、Zustand），共享组件和 hooks 位于根目录。别名 `@@/*` 指向前端源码，`@/*` 指向仓库根目录。
+- Next.js 16 App Router 提供 `app/api/` 与 `app/rest/`（Subsonic）。前端通过 `lib/api/` 调用接口，后端业务位于 `lib/services/`，使用 Prisma 和 SQLite。
+- 听众契约位于 `lib/contracts/`，仅使用相对路径和 ES 标准库，跨层使用类型导入。保持 Web、iOS 与 Subsonic 兼容。
+- LX 兼容层位于 `lx-env-simulator/`，协议参考 `lx-music-desktop-master/`。
 
-## 目标（对 Copilot 的期望）
+## 目标
 
 - 生成与修改代码时遵循现有代码风格（函数式 React、hooks、TypeScript 类型、Tailwind 原子类）。
 - 优先重用 `lib/` 下的工具函数与 `hooks/` 中的 hooks（例如 `useAudioPlayer.ts`, `useSearch.ts`）。
@@ -32,7 +30,7 @@
 
 ## 重要文件/目录说明（便于 Copilot 提供上下文）
 
-- `app/`：Next.js 的页面与 API 路由（使用 app-router）；新接口放在 `app/api/` 下对应子目录。
+- `app/`：Next.js 服务端路由（使用 app-router）；新接口放在 `app/api/` 下对应子目录。
 - `components/`：可复用 UI 组件，分子目录按功能组织（`layout/`、`player/`、`search/` 等）。
 - `lib/`：业务核心工具（请求封装、音乐源管理、下载、缓存、日志等）。优先调用已有方法。
 - `hooks/`：常用 hooks（`useAudioPlayer.ts`, `useDownload.ts`, `useSearch.ts` 等）。
@@ -52,9 +50,9 @@
 
 ## 音源与数据相关约定
 
-- **音质回退顺序**：`flac24bit` → `flac` → `320k` → `128k`。
+- **音质回退**：同档先尝试其他音源，再按现有策略降档。保留母带、Hi-Res、多声道与立体声兼容行为。
 - **音源热重载**：`MusicSourceManager` 每次请求会检查 `config/music-sources.json` 的 MD5，变更自动重载。
-- **音源必需接口**：`musicSearch`、`musicInfo`、`lyric`、`pic`、`musicUrl`。
+- **内置平台适配器接口**：`musicSearch`、`musicInfo`、`lyric`、`pic`、`musicUrl`。
 - **music-core**：CommonJS 模块（`require/module.exports`），由 `MusicSourceManager` 通过 `require()` 加载，不要转为 ES module。
 - **数据库**：Prisma + SQLite，路径通过 `DATABASE_URL` 环境变量配置；迁移用 `prisma migrate dev` 生成。
 
@@ -70,8 +68,7 @@
 
 ## 常见任务：示例提示（prompt examples，中文）
 
-- 新增页面组件（app + TSX）
-  - 提示示例："在 `app/` 下创建一个名为 `artist/[id]/page.tsx` 的页面，使用 React + TypeScript，显示歌手名、头像和歌单列表，使用现有 `components/layout/Header.tsx` 作为页面头部，样式使用 Tailwind。"
+- 新增页面时在 `frontend/src/` 中按现有 React Router 路由注册。
 
 - 新增可复用组件
   - 提示示例："在 `components/player/` 中创建 `MiniPlayer.tsx`，接收当前播放信息与控制回调，使用 `useAudioPlayer` hook，遵循项目中现有 Player 风格。"
@@ -91,19 +88,19 @@
 - 提供已有函数签名或引用现有工具（如 `music-source-manager.ts`），避免 Copilot 随意创建新全局工具。
 - 对于对外部 API 的请求，要求添加超时与错误捕获逻辑，并遵循现有 `logger.ts` 的日志格式。
 
-## 运行与开发（示例命令）
+## 运行与开发
 
-在本仓库常用 package 脚本：
+使用 Node.js 24 和 pnpm 10.22.0。按 [贡献指南](CONTRIBUTING.zh-CN.md) 安装两套依赖并初始化开发库。联合开发用 `pnpm dev:all`，`pnpm dev` 仅启动后端。
 
-```powershell
-pnpm install
-pnpm dev
-pnpm build
-pnpm start
+```bash
 pnpm lint
+pnpm typecheck
+pnpm test
+pnpm -C frontend test
+pnpm build:all
 ```
 
-备注：仓库包含 `pnpm-lock.yaml`，建议使用 `pnpm`。
+修改听众契约时执行 `pnpm api:check`。首页同步维护 README.md 和 README.zh-CN.md。发布按 [发布指南](docs/releasing.md) 核对两套包版本及更新日志，执行 `pnpm release:check`、`pnpm test:release`。
 
 ## 不要建议或做的变更（安全与兼容）
 

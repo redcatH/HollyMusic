@@ -1,74 +1,76 @@
-name: 🐛 Bug 报告
-description: 报告一个可复现的问题
+name: Bug report / Bug 报告
+description: Report a reproducible issue / 报告一个可复现的问题
 title: "[Bug] "
 labels: ["bug"]
 body:
   - type: markdown
     attributes:
       value: |
-        感谢反馈 Bug！提交前请先搜索是否已有相同 Issue。
+        Search existing issues first. English or Chinese is welcome. Redact secrets and private data.
+        请先搜索已有问题，可用中文或英文填写。请移除密钥、订阅地址和个人信息。
+        [Report vulnerabilities privately / 私下报告漏洞](https://github.com/redcatH/HollyMusic/blob/main/SECURITY.md)
   - type: textarea
     id: description
     attributes:
-      label: Bug 描述
-      description: 简要说明这个 Bug 是什么
+      label: Summary / Bug 描述
+      description: Describe the issue / 简要说明这个 Bug 是什么
     validations:
       required: true
   - type: textarea
     id: reproduce
     attributes:
-      label: 复现步骤
-      description: 详细的可复现步骤
+      label: Steps to reproduce / 复现步骤
+      description: List the steps / 详细的可复现步骤
       placeholder: |
-        1. 进入 '...'
-        2. 点击 '...'
-        3. 看到 '...'
+        1. Open / 进入 ...
+        2. Click / 点击 ...
+        3. Observe / 看到 ...
     validations:
       required: true
   - type: textarea
     id: expected
     attributes:
-      label: 预期行为
-      description: 你期望发生什么
+      label: Expected behavior / 预期行为
+      description: What should happen? / 你期望发生什么
     validations:
       required: true
   - type: textarea
     id: actual
     attributes:
-      label: 实际行为
-      description: 实际发生了什么
+      label: Actual behavior / 实际行为
+      description: What happened? / 实际发生了什么
     validations:
       required: true
   - type: textarea
     id: screenshots
     attributes:
-      label: 截图 / 录屏
-      description: 如有，请附上截图或录屏
+      label: Screenshots or recording / 截图 / 录屏
+      description: Attach redacted examples / 如有，请附上截图或录屏
   - type: input
     id: deploy
     attributes:
-      label: 部署方式
-      placeholder: Docker / 本地开发 / 其他
+      label: Deployment / 部署方式
+      placeholder: Docker / Local 本地开发 / Other 其他
     validations:
       required: true
   - type: input
     id: version
     attributes:
-      label: 版本 / Commit
+      label: Version or commit / 版本 / Commit
       placeholder: 如 v0.1.0 或 commit hash
   - type: input
     id: browser
     attributes:
-      label: 浏览器 / 客户端
+      label: Browser or client / 浏览器 / 客户端
       placeholder: Chrome 120 / iOS Safari / DSub 等
   - type: textarea
     id: logs
     attributes:
-      label: 相关日志
-      description: 服务端日志或浏览器控制台报错（如有）
+      label: Redacted logs / 相关日志
+      description: Remove tokens and signed URLs / 服务端日志或浏览器控制台报错（如有）
       render: shell
   - type: textarea
     id: context
     attributes:
-      label: 补充信息
-      description: 其他有助于排查的信息
+      label: Additional context / 补充信息
+      description: Add relevant details / 其他有助于排查的信息
