@@ -4,6 +4,35 @@
 
 版本号遵循[语义化版本](https://semver.org/lang/zh-CN/)。v0.30.3 及以前缺失的正式版记录已按 GitHub Release 补齐；历史预发布说明保留在对应版本内。
 
+## v0.34.0（2026-12-15）
+
+**完整对比**：[v0.33.2 → v0.34.0](https://github.com/redcatH/HollyMusic/compare/v0.33.2...v0.34.0)
+
+### ✨ 新增功能
+
+- 手机和桌面客户端可通过 JWT 登录、刷新会话和管理设备，同时保留网页 Cookie 和 Subsonic 接入方式。
+- 站点设置新增音源直连（默认关闭）与直链探测（默认开启）。探测失败时优先尝试同音质的其他音源，再降级；网页直连播放失败时可回退至中转。
+- 更新多平台搜索和播放架构，提供客户端 SDK、OpenAPI 契约和接入示例。
+
+### 📝 文档
+
+- 补充 iOS 客户端链接、部署和发布通道说明，以及中英文项目指南与私密安全问题报告方式。
+
+### 升级提示
+
+升级前备份 SQLite 数据库。源码部署请执行 `pnpm exec prisma migrate deploy` 和 `pnpm prisma:generate`，生产环境配置至少 32 字符的 `AUTH_SECRET`。
+
+## ✨ 新增功能
+
+- **listener**：upgrade search and playback architecture, add device sessions and verified direct streams
+
+
+### 📝 文档
+
+- link the Holly Music iOS client
+- clarify Holly Music setup, release channels and listener features
+- add English and Chinese project guides and private security reporting (#146)
+
 ## v0.33.2（2026-12-03）
 
 **完整对比**：[v0.33.1 → v0.33.2](https://github.com/redcatH/HollyMusic/compare/v0.33.1...v0.33.2)
