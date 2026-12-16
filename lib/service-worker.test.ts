@@ -144,7 +144,7 @@ it('播放与缓存复用一次完整 Range 响应，拖拽取消旧播放后仍
       controller.enqueue(new TextEncoder().encode('abcd'))
       request!.signal.addEventListener('abort', () => controller.error(new Error('aborted')))
     } })
-    expect(request!.headers.get('range')).toBeNull()
+    expect(request!.headers.get('range')).toBe('bytes=0-')
     return new Response(body, { headers: {
       'content-type': 'audio/mpeg', 'content-length': '8',
     } })
@@ -252,6 +252,41 @@ it('越界和无效 Range 不启动额外下载，合法的有界 Range 被正�
     if (status === 416) expect(response.headers.get('content-range')).toBe('bytes */8')
   }
   expect(fetch).toHaveBeenCalledOnce()
+  port.onmessage!({ data: { type: 'cancel' } })
+})
+
+it('Next.js 省略 Content-Length 时从完整 Content-Range 恢复跳转和共享下载', async () => {
+  const { handlers, fetch } = worker()
+  const port = registerAudio(handlers)
+  fetch.mockResolvedValueOnce(new Response('abcdefgh', {
+    status: 206, headers: { 'content-type': 'audio/mpeg', 'content-range': 'bytes 0-7/8' },
+  }))
+  const first = requestAudio(handlers, 'bytes=0-1')
+  const probe = await first.response
+  expect(probe.status).toBe(206)
+  expect(probe.headers.get('content-range')).toBe('bytes 0-1/8')
+  expect(await probe.text()).toBe('ab')
+  await first.finished
+  const seek = await requestAudio(handlers, 'bytes=5-').response
+  expect(seek.headers.get('content-length')).toBe('3')
+  expect(await seek.text()).toBe('fgh')
+  expect(fetch).toHaveBeenCalledOnce()
+  expect(port.postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: 'complete' }))
+  port.onmessage!({ data: { type: 'cancel' } })
+})
+
+it('超出缓存限额时按原始跳转区间重新请求，不把整首歌当成中段返回', async () => {
+  const { handlers, fetch } = worker()
+  const port = registerAudio(handlers)
+  fetch.mockResolvedValueOnce(new Response('x'.repeat(101), {
+    status: 206, headers: { 'content-type': 'audio/mpeg', 'content-range': 'bytes 0-100/101' },
+  })).mockImplementationOnce(async (request?: Request) => {
+    expect(request?.headers.get('range')).toBe('bytes=99-')
+    return new Response('yz', { status: 206, headers: { 'content-range': 'bytes 99-100/101' } })
+  })
+  const playback = await requestAudio(handlers, 'bytes=99-').response
+  expect(await playback.text()).toBe('yz')
+  expect(port.postMessage).toHaveBeenCalledWith({ type: 'unavailable' })
   port.onmessage!({ data: { type: 'cancel' } })
 })
 
