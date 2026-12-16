@@ -6,7 +6,7 @@ const needle = require('needle')
 const path = require('path')
 
 // load eapi (server-side CommonJS)
-const { eapi } = require(path.join(__dirname, '..', 'lib', 'music-core', 'wy-eapi'))
+const { eapi } = require(path.join(__dirname, '..', 'lib', 'music-core', 'dist', 'wy-eapi'))
 
 async function tryPost(url, bodyStr, headers) {
   return new Promise((resolve) => {

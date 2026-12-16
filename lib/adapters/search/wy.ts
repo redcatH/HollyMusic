@@ -1,7 +1,7 @@
 import type { MusicInfo, QualityInfo, SearchResult } from '../../contracts/music.ts'
-import request from '../../music-core/request.js'
+import request from '../../music-core/dist/request.js'
 import { neteaseExtendedQualities } from '../../platform-qualities.ts'
-import { eapi } from '../../music-core/wy-eapi.js'
+import { eapi } from '../../music-core/dist/wy-eapi.js'
 import { formatPlayTime, formatSize, getSearchPageSize, pagination } from './common.ts'
 
 type AudioSize = { size: number }

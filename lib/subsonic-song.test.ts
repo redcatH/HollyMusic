@@ -9,7 +9,7 @@ vi.mock('./db', () => ({
   getStorageSongmidForMusicInfo: (song: { songmid: string }) => song.songmid,
 }))
 vi.mock('./services/lyrics', () => ({ fetchLyricForMusic: vi.fn() }))
-vi.mock('./music-core/music-pic', () => ({ getPic: vi.fn() }))
+vi.mock('./music-core/dist/music-pic', () => ({ getPic: vi.fn() }))
 vi.mock('./logger', () => ({ logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() } }))
 const { handleGetSongAsync } = await import('./subsonic-song')
 const { handleGetAlbumAsync } = await import('./subsonic-metadata')

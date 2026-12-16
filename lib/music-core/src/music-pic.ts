@@ -11,20 +11,36 @@
  * 统一返回图片 URL 字符串（http/https）或 null
  */
 
-// eslint-disable-next-line @typescript-eslint/no-require-imports
-const { simpleFetch } = require('./request')
+import { simpleFetch } from './request'
+
+interface PictureInfo {
+  source?: string
+  img?: string | null
+  songmid?: string | number
+  albumId?: string | number
+  albumMid?: string
+  hash?: string
+  singer?: string
+  name?: string
+}
+
+interface KugouResponse {
+  error_code: number
+  data?: { info?: { image: string; imgsize?: string[] } }[]
+}
+
 
 // ============================================================
 // 网易云音乐：搜索时已将 album.picUrl 存入 musicInfo.img
 // ============================================================
-function wyPic(musicInfo) {
+function wyPic(musicInfo: PictureInfo) {
   return musicInfo.img || null
 }
 
 // ============================================================
 // 咪咕音乐：搜索时已将 img3/img2/img1 存入 musicInfo.img
 // ============================================================
-function mgPic(musicInfo) {
+function mgPic(musicInfo: PictureInfo) {
   return musicInfo.img || null
 }
 
@@ -32,7 +48,7 @@ function mgPic(musicInfo) {
 // QQ音乐：用 albumMid 直接拼接封面 URL（无需请求）
 // 参考 lx-music tx/musicInfo.js 的封面拼接逻辑
 // ============================================================
-function txPic(musicInfo) {
+function txPic(musicInfo: PictureInfo) {
   const mid = musicInfo.albumMid || musicInfo.albumId
   if (!mid) return null
   return `https://y.gtimg.cn/music/photo_new/T002R500x500M000${mid}.jpg`
@@ -43,7 +59,7 @@ function txPic(musicInfo) {
 // 参考 lx-music kw/pic.js
 // 接口返回纯文本 URL（非 JSON），simpleFetch 解析失败后保留为字符串
 // ============================================================
-async function kwPic(musicInfo) {
+async function kwPic(musicInfo: PictureInfo) {
   if (!musicInfo.songmid) return null
   const url = `http://artistpicserver.kuwo.cn/pic.web?corp=kuwo&type=rid_pic&pictype=500&size=500&rid=${musicInfo.songmid}`
   const body = await simpleFetch(url, { method: 'get' })
@@ -56,7 +72,7 @@ async function kwPic(musicInfo) {
 // 参考 lx-music kg/pic.js
 // 返回的 image 含 {size} 占位符，需用 imgsize[0] 替换
 // ============================================================
-async function kgPic(musicInfo) {
+async function kgPic(musicInfo: PictureInfo) {
   if (!musicInfo.songmid || (!musicInfo.hash && !musicInfo.albumId)) return null
   const body = await simpleFetch('http://media.store.kugou.com/v1/get_res_privilege', {
     method: 'post',
@@ -88,7 +104,7 @@ async function kgPic(musicInfo) {
       'KG-THash': 'expand_search_manager.cpp:852736169:451',
       'User-Agent': 'KuGou2012-9020-ExpandSearchManager',
     },
-  })
+  }) as KugouResponse | null
 
   if (!body || body.error_code !== 0) return null
   const info = body.data && body.data[0] && body.data[0].info
@@ -97,7 +113,7 @@ async function kgPic(musicInfo) {
   return img || null
 }
 
-const picHandlers = {
+const picHandlers: Record<string, (info: PictureInfo) => string | null | Promise<string | null>> = {
   wy: wyPic,
   mg: mgPic,
   tx: txPic,
@@ -110,7 +126,7 @@ const picHandlers = {
  * @param {object} musicInfo - 音乐信息（需包含 source 及各源所需字段）
  * @returns {Promise<string|null>} 图片 URL（http/https）或 null
  */
-async function getPic(musicInfo) {
+export async function getPic(musicInfo: PictureInfo) {
   if (!musicInfo || !musicInfo.source) return null
   const handler = picHandlers[musicInfo.source]
   if (!handler) return null
@@ -122,5 +138,3 @@ async function getPic(musicInfo) {
     return null
   }
 }
-
-module.exports = { getPic }

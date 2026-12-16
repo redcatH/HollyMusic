@@ -2,7 +2,7 @@ import { createDecipheriv } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as musicSearch from './music-search'
 
-const request = require('./request')
+const request = require('./dist/request')
 
 beforeEach(() => {
   vi.spyOn(request, 'simpleFetch')

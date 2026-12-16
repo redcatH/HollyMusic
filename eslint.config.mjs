@@ -29,11 +29,12 @@ const eslintConfig = defineConfig([
     "next-env.d.ts",
     // SPA frontend (has its own eslint/tsconfig via Vite)
     "frontend/**",
-    // Ignore reference source, simulator, generated code, and CommonJS modules
-    "lx-env-simulator/**",
+    // Ignore reference source, generated code, and CommonJS modules
     "lx-music-desktop-master/**",
     "lib/generated/**",
-    "lib/music-core/**",
+    "lib/music-core/dist/**",
+    "lib/music-core/*.js",
+    "lib/music-core/*.test.ts",
     "scripts/**",
     // Local third-party music source scripts (CommonJS, executed via vm at runtime)
     "custom-sources/**",

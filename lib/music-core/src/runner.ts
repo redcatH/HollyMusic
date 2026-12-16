@@ -12,9 +12,8 @@
  * - --probe：权限 flag 可用性探测，立即退出
  */
 
-'use strict'
-
-const LXEnvironmentSimulator = require('./index')
+import LXEnvironmentSimulator from './index'
+import { errorMessage, type Command, type Reply } from './protocol'
 
 const VALIDATE_ONLY = process.argv.includes('--validate-only')
 const PROBE = process.argv.includes('--probe')
@@ -23,15 +22,19 @@ if (PROBE) {
   process.exit(0)
 }
 
-/** @type {Map<number, { sim: InstanceType<typeof LXEnvironmentSimulator>, scriptPath: string | null }>} */
-const slots = new Map()
+interface Slot {
+  sim: LXEnvironmentSimulator
+  scriptPath: string | null
+}
+const slots = new Map<number, Slot>()
 let slotSeq = 1
 
-function send(msg, callback) {
+function send(msg: Reply, callback?: () => void) {
   if (process.send) {
     try {
       // 带回调的 send：回调触发时消息已写出，随后再 exit 才不会丢 IPC 消息
-      process.send(msg, callback)
+      if (callback) process.send(msg, callback)
+      else process.send(msg)
     } catch {
       if (callback) callback()
     }
@@ -41,8 +44,8 @@ function send(msg, callback) {
 }
 
 /** 结果中的二进制（Buffer/TypedArray）转 base64 标记，跨平台 IPC 稳定传递。 */
-function encodeIpcValue(value) {
-  if (value !== null && typeof value === 'object' && typeof value.length === 'number') {
+function encodeIpcValue(value: unknown) {
+  if (value !== null && typeof value === 'object' && 'length' in value && typeof value.length === 'number') {
     if (Buffer.isBuffer(value) || value instanceof Uint8Array) {
       return { __ipcBytes: Buffer.from(value.buffer, value.byteOffset, value.byteLength).toString('base64') }
     }
@@ -50,14 +53,14 @@ function encodeIpcValue(value) {
   return value
 }
 
-function disposeSlot(slot) {
+function disposeSlot(slot: Slot) {
   try {
     if (slot && typeof slot.sim.dispose === 'function') slot.sim.dispose()
   } catch {}
 }
 
-async function handleMessage(msg) {
-  switch (msg && msg.t) {
+async function handleMessage(msg: Command) {
+  switch (msg.t) {
     case 'ping': {
       send({ t: 'pong', reqId: msg.reqId })
       return
@@ -67,13 +70,13 @@ async function handleMessage(msg) {
       // 仅一次性校验进程处理；常驻进程不接受不可信内容校验
       if (!VALIDATE_ONLY) throw new Error('常驻进程不接受校验请求')
       // 处理完退出（同时清理沙箱定时器）；exit 必须等 result 消息 flush 完成
-      let sim = null
+      let sim: LXEnvironmentSimulator | null = null
       try {
         sim = new LXEnvironmentSimulator()
         const info = await sim.executeScript(msg.content)
         send({ t: 'result', reqId: msg.reqId, ok: true, value: info || null }, () => {
           try {
-            if (sim && typeof sim.dispose === 'function') sim.dispose()
+            sim?.dispose()
           } catch {}
           process.exit(0)
         })
@@ -83,16 +86,17 @@ async function handleMessage(msg) {
             t: 'result',
             reqId: msg.reqId,
             ok: false,
-            error: { message: err && err.message ? err.message : String(err) },
+            error: { message: errorMessage(err) },
           },
           () => {
             try {
-              if (sim && typeof sim.dispose === 'function') sim.dispose()
+              sim?.dispose()
             } catch {}
             process.exit(0)
           }
         )
       }
+      return
     }
 
     case 'slot.create': {
@@ -116,7 +120,7 @@ async function handleMessage(msg) {
       if (!slot) throw new Error('slot 不存在')
       const fn = slot.sim[msg.method]
       if (typeof fn !== 'function') throw new Error(`音源实例不支持方法: ${msg.method}`)
-      const result = await fn.apply(slot.sim, msg.args || [])
+      const result = await Reflect.apply(fn, slot.sim, msg.args)
       send({ t: 'result', reqId: msg.reqId, ok: true, value: encodeIpcValue(result) })
       return
     }
@@ -143,13 +147,13 @@ async function handleMessage(msg) {
   }
 }
 
-process.on('message', (msg) => {
+process.on('message', (msg: Command) => {
   handleMessage(msg).catch((err) => {
     send({
       t: 'result',
       reqId: msg && msg.reqId,
       ok: false,
-      error: { message: err && err.message ? err.message : String(err) },
+      error: { message: errorMessage(err) },
     })
   })
 })

@@ -23,7 +23,7 @@ async function startTestServer(handler: http.RequestListener): Promise<{ port: n
 }
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const LXEnvironmentSimulator = require('./index')
+const LXEnvironmentSimulator = require('./dist/index')
 
 const INITED_KW = `send(EVENT_NAMES.inited, { sources: { kw: { type: 'music', actions: ['musicUrl', 'lyric'], qualitys: ['128k', '320k'] } } })`
 

@@ -100,8 +100,8 @@ CI 还会校验发布元数据、听众 API 契约、听众端集成流程和双
 
 ## ⚠️ 注意事项
 
-- **不要随意修改** `lx-env-simulator/` 与 `lx-music-desktop-master/` 的核心逻辑，这两个是兼容层
-- LX 自定义脚本需兼容 `lx-env-simulator`。内置平台适配器接口包括 `musicSearch` / `musicInfo` / `lyric` / `pic` / `musicUrl` 接口
+- LX 自定义音源由 `lib/music-core/` 加载和执行。修改兼容引擎前请说明原因，保留 CommonJS 加载、沙箱和子进程隔离。协议参考 `lx-music-desktop-master/`。
+- 平台原生能力使用 TypeScript 实现。内置平台适配器保留 `musicSearch`、`musicInfo`、`lyric`、`pic` 和 `musicUrl` 接口。
 - 涉及鉴权、用户数据的改动请额外说明安全考量
 - 新增常规 JSON API 接口（协议兼容路由除外）请遵循统一响应格式 `{ success, data?, error? }`
 

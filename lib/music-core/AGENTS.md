@@ -1,53 +1,13 @@
-# MUSIC-CORE - lx Custom-Source Compatibility Engine
+# LX 自定义音源兼容引擎
 
-**Purpose:** CommonJS music source engine (NetEase Cloud Music API wrapper) loaded by MusicSourceManager via `require()` to serve lx custom-source script compatibility.
+只维护 LX 必需的搜索、歌曲信息、歌词、封面与播放地址兼容能力。平台原生功能使用 TypeScript 实现，歌单、榜单和发现页放在 `lib/services/discovery-service.ts`，原生歌词放在 `lib/server/music-lyric.ts`。
 
-## SCOPE
+## 源码与运行方式
 
-**music-core 冻结为「洛雪音源兼容引擎」**：只维护 lx 必需接口（musicSearch / musicInfo / lyric / pic / musicUrl）的 CommonJS 实现。
+- 编辑 `src/*.ts`。`pnpm build:core` 使用本目录的 tsconfig 生成 `dist/` 中的 CommonJS 与类型声明。产物不提交，保留 `require('./dist/index')` 直接返回模拟器构造函数的行为。
+- `src/protocol.ts` 定义音源、调用参数和进程消息类型。`src/index.ts` 实现 LX 环境，用户脚本保持 JavaScript。保留 `musicUrl`、`lyric`、`pic` 的请求格式和 `qualitys` 拼写。
+- `src/runner-client.ts` 管理进程和恢复，`src/runner.ts` 是 Node 子进程入口，`src/sandbox.ts` 维护 VM 边界。保持隔离、权限白名单、超时与清理逻辑。脚本运行结果需要运行时校验。
+- `src/request.ts` 封装 HTTP 请求，`src/music-pic.ts` 处理原生封面。除必要的上游 API 适配，不改动 `src/weapi.ts` 和 `src/wy-eapi.ts` 的算法。
+- 搜索实现统一放在 `../adapters/search/`，`music-search.js` 和 `tx-search.js` 仅为 Node 24 兼容入口。
 
-- ❌ 不要在此新增平台能力（歌单 / 榜单 / 发现页 / 歌词缓存等）。平台适配若分散在 JS 与 TS 两条线，上游接口每次改版都要双份维护。
-- ✅ 内置平台适配一律用 TypeScript：发现页（榜单 / 歌单）→ `lib/services/discovery-service.ts`；服务端原生歌词 → `lib/server/music-lyric.ts`。
-- 历史背景：`songList/`（lx wy/songList.js 的 eapi 服务端移植，从未接入任何 API）已于 2026-08 移除；网易歌单唯一实现为 discovery-service.ts 的公开接口版。
-
-## STRUCTURE
-
-```
-music-core/
-├── index.js                   # Main entry point - exports simulator class
-├── music-search.js            # CommonJS compatibility entry only
-├── weapi.js                   # WeAPI encryption/signing
-├── wy-eapi.js                 # NetEase EAPI wrapper
-└── request.js                 # HTTP request wrapper
-```
-
-## WHERE TO LOOK
-
-| Task | File | Notes |
-|------|------|-------|
-| Music search | ../adapters/search/ | TypeScript providers, CJS bridge in music-search.js |
-| WeAPI crypto | weapi.js | Request encryption |
-| EAPI wrapper | wy-eapi.js | NetEase EAPI calls |
-| HTTP requests | request.js | Axios wrapper |
-
-## CONVENTIONS
-
-**Module system:** CommonJS (require/module.exports) - used by MusicSourceManager via require()
-**Export pattern:** module.exports for functions/objects
-**Async handling:** Promise-based API with error handling
-
-**Loaded by:** MusicSourceManager via `require('./music-core/index')`
-
-**Required interface:** Exports class implementing:
-- musicSearch(source, query)
-- musicInfo(source, songmid)
-- lyric(source, musicInfo)
-- pic(source, musicInfo)
-- musicUrl(source, musicInfo, quality)
-
-## ANTI-PATTERNS
-
-❌ Do NOT convert to ES modules (breaks require() loader)
-❌ Do NOT modify WeAPI encryption logic unless necessary for API changes
-❌ Do NOT add new features here - use custom-sources/ for new music sources
-❌ Do NOT add platform capabilities here (playlists / toplists / discovery) - see SCOPE, use TypeScript in lib/services or lib/server instead
+改动后用 `pnpm test lib/music-core` 检查协议与进程行为。调整产物位置或加载方式时一并核实管理页预检、`lib/source-testing/child.cjs`、调试脚本及 Next.js standalone 打包。

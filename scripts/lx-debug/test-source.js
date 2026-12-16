@@ -17,7 +17,7 @@ const fs = require('fs')
 const path = require('path')
 const os = require('os')
 const needle = require('needle')
-const LXEnvironmentSimulator = require('../../lib/music-core/index')
+const LXEnvironmentSimulator = require('../../lib/music-core/dist/index')
 
 // ── 参数 ───────────────────────────────────────────
 const keyword = process.argv[2]

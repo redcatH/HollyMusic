@@ -1,7 +1,7 @@
 import { promisify } from 'util'
 import { inflate } from 'zlib'
 import { decryptQrc } from 'qrc-decoder'
-import { eapi } from '../music-core/wy-eapi.js'
+import { eapi } from '../music-core/dist/wy-eapi.js'
 import type { LyricRequestStatus } from './lyric-normalize'
 import { logger } from '@/lib/logger'
 import { parseLrcTrack } from '@/lib/utils/lrc'

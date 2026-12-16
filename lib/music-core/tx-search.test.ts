@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as musicSearch from './music-search'
 
-const request = require('./request')
+const request = require('./dist/request')
 const { zzcSign } = require('./tx-search')
 const SEARCH_MODULE = 'music.search.SearchCgiService'
 

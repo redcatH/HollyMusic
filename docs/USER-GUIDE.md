@@ -87,12 +87,7 @@ admin 登录后，侧边栏底部账号菜单 →「系统管理」→「音源�
 
 1. 将音源 JS 脚本放入 `custom-sources/`
 2. 在 `config/music-sources.json` 注册（参照现有示例）
-3. 脚本需实现约定接口（遵循 `lx-env-simulator` 规范）：
-   - `musicSearch` — 搜索
-   - `musicInfo` — 歌曲详情
-   - `lyric` — 歌词
-   - `pic` — 封面
-   - `musicUrl` — 播放地址
+3. 使用兼容 LX 自定义音源协议的脚本。脚本通过 `inited` 事件声明支持的平台和能力，并处理对应的 `request` 请求，例如获取播放地址（`musicUrl`）、歌词（`lyric`）或封面（`pic`）。
 
 音源支持**热重载**：`MusicSourceManager` 每次请求检查配置文件 MD5，变更自动重载，无需重启。
 

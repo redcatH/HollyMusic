@@ -3,7 +3,7 @@
  * Desktop 接口、客户端参数与 zzc 签名需一起更新。
  */
 import crypto from 'node:crypto'
-import request from '../../music-core/request.js'
+import request from '../../music-core/dist/request.js'
 
 interface QQSong {
   id: number
@@ -106,12 +106,13 @@ export async function searchTx(keyword: string, page: number, limit: number): Pr
       const req = result?.[SEARCH_MODULE] ?? result?.req
       const data = req?.data
       const songs = data?.body?.song?.list ?? data?.body?.item_song
-      const httpOk = response.statusCode >= 200 && response.statusCode < 300
+      const status = response.statusCode ?? 0
+      const httpOk = status >= 200 && status < 300
       const apiOk = [0, '0'].includes(result?.code ?? -1) && [0, '0'].includes(req?.code ?? -1)
 
       if (httpOk && apiOk && data && Array.isArray(songs)) return data
 
-      retryable = httpOk || response.statusCode === 429 || response.statusCode >= 500
+      retryable = httpOk || status === 429 || status >= 500
       const reason = !httpOk ? 'HTTP 请求失败'
         : !apiOk ? '上游拒绝请求或返回异常'
           : '响应缺少歌曲列表'

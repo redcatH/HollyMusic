@@ -1,5 +1,5 @@
 const needle = require('needle')
-const { weapi } = require('../lib/music-core/weapi')
+const { weapi } = require('../lib/music-core/dist/weapi')
 
 async function run() {
   const form = weapi({})
