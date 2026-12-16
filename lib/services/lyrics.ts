@@ -10,6 +10,7 @@ import { getLyricSidecarPath, getTranslationLyricSidecarPath, getWordLyricSideca
 import { normalizeLyricResult, type LyricRequestStatus, type LyricResult } from '@/lib/server/lyric-normalize'
 import { getMusicAudioCacheKeyPrefix, getMusicAudioTrackKey } from '@/lib/server/music-audio-cache-key'
 import { fetchNativeLyric, parseKuwoLrcx } from '@/lib/server/music-lyric'
+import { parseLrcTrack, parsePlainText } from '@/lib/utils/lrc'
 import type { MusicInfo } from '@/lib/types/music'
 
 export { parseLrcTrack as parseLrc, type ParsedLyric, type ParsedLyricLine } from '@/lib/utils/lrc'
@@ -233,12 +234,33 @@ function recordRetry(trackKey: string, failed: boolean): void {
   searchCache.set(retryKey(trackKey), true, failed ? FAILURE_RETRY_MS : PLAIN_RETRY_MS)
 }
 
+// 升级只能补充内容，不能用另一版本或残缺的轨道替换已有正文、译文。
+function coversTrack(before: string | null, after: string | null): boolean {
+  if (!before) return true
+  if (!after) return false
+  const old = parseLrcTrack(before)
+  const next = parseLrcTrack(after)
+  if (!old.lines.length) {
+    const lines = next.lines.length ? next.lines : parsePlainText(after)
+    const plain = parsePlainText(before)
+    return plain.length === lines.length && plain.every((line, i) => line.text === lines[i].text)
+  }
+  let cursor = 0
+  for (const line of next.lines) {
+    const expected = old.lines[cursor]
+    if (expected.time + old.offset === line.time + next.offset && expected.text === line.text) {
+      if (++cursor === old.lines.length) return true
+    }
+  }
+  return false
+}
+
 function scheduleUpgrade(musicInfo: MusicInfo, trackKey: string, cached: CachedLyric): void {
   if (cached.result.lxlyric || upgrades.has(trackKey) || searchCache.get(retryKey(trackKey))) return
   const snapshot = Object.freeze({ ...cached.result })
   const status = { failed: false }
   const task = Promise.resolve().then(() => fetchFromSources(musicInfo, status)).then(async next => {
-    if (!next?.lxlyric) {
+    if (!next?.lxlyric || !coversTrack(snapshot.lyric, next.lyric) || !coversTrack(snapshot.tlyric, next.tlyric)) {
       recordRetry(trackKey, status.failed || !next)
       return
     }

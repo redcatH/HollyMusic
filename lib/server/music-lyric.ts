@@ -133,11 +133,17 @@ export function parseTimedLyrics(text: string, format: 'yrc' | 'mrc' | 'qrc' | '
     plain.push(tag + content)
     timed.push(tag + body)
   }
+  const offset = text.match(/^\s*(\[offset:\s*-?\d+\])/im)?.[1]
+  if (!plain.length) return null
+  if (offset) {
+    plain.unshift(offset)
+    timed.unshift(offset)
+  }
   const lxlyric = timed.join('\n')
-  return plain.length ? {
+  return {
     lyric: plain.join('\n'), tlyric: null,
     ...(/<\d+,\d+>/.test(lxlyric) && { lxlyric }),
-  } : null
+  }
 }
 
 /** 咪咕 MRC 的 XXTEA 解密；实现与 lxserver 保持相同的歌曲源协议。 */
@@ -244,6 +250,7 @@ export function parseKuwoLrcx(decoded: string): NativeLyricResult | null {
   const timed: string[] = []
   const track = (rows: string[]) => (offset ? `[offset:${offset}]\n` : '') + rows.join('\n')
   let previous = ''
+  let previousTranslated = false
   for (let i = 0; i < lines.length;) {
     const first = i
     const time = lines[i].time
@@ -251,11 +258,16 @@ export function parseKuwoLrcx(decoded: string): NativeLyricResult | null {
     while (i < lines.length && lines[i].time === time) i++
     const group = lines.slice(first, i)
     const original = group.findIndex(line => marked(line.text))
+    let translated = false
     for (const [index, { text }] of group.entries()) {
       const plain = text.replace(tags, '').trim()
       if (!plain) continue
       if (!marked(text) && original !== -1) {
-        translation.push((index < original && previous ? previous : stamp) + plain)
+        // 仅上一句尚无译文时，才允许前置译文借用下一句的时间。
+        const borrowed = index < original && previous && !previousTranslated
+        translation.push((borrowed ? previous : stamp) + plain)
+        if (borrowed) previousTranslated = true
+        else translated = true
         continue
       }
       main.push(stamp + plain)
@@ -268,7 +280,8 @@ export function parseKuwoLrcx(decoded: string): NativeLyricResult | null {
       })
       if (/<\d+,[1-9]\d*(?:,\d+)?>/.test(words)) timed.push(stamp + words)
     }
-    previous = stamp
+    previous = original >= 0 ? stamp : ''
+    previousTranslated = translated
   }
   return main.length ? {
     lyric: track(main), tlyric: translation.length ? track(translation) : null,
@@ -398,8 +411,14 @@ async function fetchNeteaseLyric(status: LyricRequestStatus, songmid: string): P
     if (data?.code != null && data.code !== 200) status.failed = true
     const timed = typeof data?.yrc?.lyric === 'string' ? parseTimedLyrics(data.yrc.lyric, 'yrc') : null
     if (data?.yrc?.lyric && !timed) status.failed = true
-    const lyric = timed?.lyric || data?.lrc?.lyric
-    const translation = (timed && data?.ytlrc?.lyric) || data?.tlyric?.lyric
+    // 同一响应中的 YRC 可能只有部分行。完整文本一致时才使用其高精度行时间。
+    const lrc = typeof data?.lrc?.lyric === 'string' ? data.lrc.lyric.trim() : ''
+    const original = parseLrcTrack(lrc).lines
+    const words = parseLrcTrack(timed?.lyric).lines
+    const useTimed = timed && (!lrc || (original.length === words.length &&
+      original.every((line, i) => line.text === words[i].text)))
+    const lyric = useTimed ? timed.lyric : lrc
+    const translation = (useTimed && data?.ytlrc?.lyric) || data?.tlyric?.lyric || data?.ytlrc?.lyric
     if (typeof lyric === 'string' && lyric.trim()) {
       return { ...timed, lyric, tlyric: typeof translation === 'string' ? translation.trim() || null : null }
     }

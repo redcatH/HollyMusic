@@ -176,3 +176,24 @@ it('原生逐词接口临时失败后仍返回普通歌词，并标记本次探�
   expect(result?.lyric).toBe('[00:01]A')
   expect(probe.failed).toBe(true)
 })
+it('网易云部分 YRC 仅补充匹配行，保留完整 LRC 和译文', async () => {
+  const lyric = '[00:01]A\n[00:02]B'
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({
+    lrc: { lyric }, yrc: { lyric: '[1000,500](1000,500,0)A' }, tlyric: { lyric: '[00:01]甲\n[00:02]乙' },
+  })))
+  await expect(fetchNativeLyric({ ...baseMusicInfo, source: 'wy', songmid: '123' })).resolves.toEqual({
+    lyric, lxlyric: '[00:01.000]<0,500>A', tlyric: '[00:01]甲\n[00:02]乙',
+  })
+  expect(fetch).toHaveBeenCalledOnce()
+})
+
+it('上一句已有译文时，前置译文保留本句时间', () => {
+  expect(parseKuwoLrcx('[00:01]<0,500>A\n[00:01]甲\n[00:02]乙\n[00:02]<0,500>B')?.tlyric)
+    .toBe('[00:01.000]甲\n[00:02.000]乙')
+})
+
+it('原生逐词与普通歌词共用全局偏移', () => {
+  expect(parseTimedLyrics('[offset:-300]\n[1000,500]<0,500,0>A', 'krc')).toEqual({
+    lyric: '[offset:-300]\n[00:01.000]A', lxlyric: '[offset:-300]\n[00:01.000]<0,500>A', tlyric: null,
+  })
+})

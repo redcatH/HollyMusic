@@ -150,7 +150,7 @@ describe('cacheNativeLyricForMusic', () => {
 
 describe('按来源优先级取词及后台升级', () => {
   const plain = { lyric: '[00:01]Hello', tlyric: '[00:01]你好' }
-  const timed = { lyric: '[00:01.000]Hello', lxlyric: '[00:01.000]<0,300>Hello', tlyric: null }
+  const timed = { lyric: '[00:01.000]Hello', lxlyric: '[00:01.000]<0,300>Hello', tlyric: plain.tlyric }
   const request = () => fetchLyricForMusic(song)
 
   function disk(initial: Record<string, string>) {
@@ -272,7 +272,7 @@ describe('按来源优先级取词及后台升级', () => {
     gate.resolve()
     await waiting
     expect(files.get(file('.lrc'))).toBe(plain.lyric)
-    expect(rename).toHaveBeenCalledTimes(4)
+    expect(rename).toHaveBeenCalledTimes(5)
     expect(fetchNativeLyric).toHaveBeenCalledTimes(2)
   })
 
@@ -352,7 +352,7 @@ describe('按来源优先级取词及后台升级', () => {
     expect(files.get(file('.lrc'))).toEqual(expected.lyric)
     expect(files.get(file('.tlyric.lrc'))).toBe(expected.tlyric ?? undefined)
     expect(files.get(file('.lxlyric.lrc'))).toBe(outcome === '逐词' ? timed.lxlyric : undefined)
-    expect(rename).toHaveBeenCalledTimes(2)
+    expect(rename).toHaveBeenCalledTimes(outcome === '逐词' ? 3 : 2)
     expect(await request()).toEqual(expected)
     expect(fetchNativeLyric).toHaveBeenCalledTimes(2)
   })
@@ -397,7 +397,7 @@ describe('按来源优先级取词及后台升级', () => {
     release()
     await saved
     expect(files.get(file('.lxlyric.lrc'))).toBe(timed.lxlyric)
-    expect(rename).toHaveBeenCalledTimes(2)
+    expect(rename).toHaveBeenCalledTimes(3)
     expect(await request()).toEqual(timed)
   })
 
@@ -405,6 +405,7 @@ describe('按来源优先级取词及后台升级', () => {
     const { files, finish, saved } = await startMemoryUpgrade()
     files.set(file('.lrc'), timed.lyric)
     files.set(file('.lxlyric.lrc'), timed.lxlyric)
+    files.set(file('.tlyric.lrc'), timed.tlyric)
     finish(plain)
     await saved
     expect(writeFile).not.toHaveBeenCalled()
@@ -412,7 +413,7 @@ describe('按来源优先级取词及后台升级', () => {
   })
 
   const updated = {
-    lyric: '[00:01]World', tlyric: '[00:01]世界', lxlyric: '[00:01]<0,500>World',
+    lyric: '[00:01.000]Hello', tlyric: '[00:01.000]你好', lxlyric: '[00:01]<0,500>Hello',
   }
 
   it('升级中并发前台请求立即共享完整旧快照，不再访问磁盘，失败后释放快照', async () => {
@@ -494,7 +495,7 @@ describe('按来源优先级取词及后台升级', () => {
     expect(fetchNativeLyric).toHaveBeenCalledOnce()
   })
 
-  it('旧歌词立即返回，同曲只启动一次升级，成功后移除旧翻译并完整回读', async () => {
+  it('旧歌词立即返回，同曲只启动一次升级，成功后保留翻译并完整回读', async () => {
     const files = disk(old)
     let finish!: (value: typeof timed) => void
     fetchNativeLyric.mockImplementation(() => new Promise(resolve => { finish = resolve }))
@@ -504,15 +505,31 @@ describe('按来源优先级取词及后台升级', () => {
     expect(writeFile).not.toHaveBeenCalled()
     finish(timed)
     await settle()
-    expect(files).toEqual(new Map([[file('.lrc'), timed.lyric], [file('.lxlyric.lrc'), timed.lxlyric]]))
+    expect(files).toEqual(new Map([[file('.lrc'), timed.lyric], [file('.lxlyric.lrc'), timed.lxlyric], [file('.tlyric.lrc'), timed.tlyric]]))
     expect(await request()).toEqual(timed)
     expect(fetchNativeLyric).toHaveBeenCalledOnce()
     expect(getLyric).not.toHaveBeenCalled()
   })
 
-  it('原生无结果后脚本可整份替换，包括新的翻译和逐词时间', async () => {
+  it.each([
+    { ...timed, tlyric: null },
+    { ...timed, lyric: '[00:01]Other', lxlyric: '[00:01]<0,300>Other' },
+    { ...timed, lyric: '[00:02]Hello', lxlyric: '[00:02]<0,300>Hello' },
+    timed,
+  ])('残缺或错版逐词结果不覆盖磁盘缓存 %j', async candidate => {
+    const initial = candidate === timed ? { ...old, '.lrc': plain.lyric + '\n[00:02]World' } : old
+    const files = disk(initial)
+    const before = new Map(files)
+    fetchNativeLyric.mockResolvedValue(candidate)
+    await request()
+    await settle()
+    expect(files).toEqual(before)
+    expect(writeFile).not.toHaveBeenCalled()
+  })
+
+  it('原生无结果后脚本可整份替换，包括翻译和逐词时间', async () => {
     disk(old)
-    const result = { ...timed, tlyric: '[00:01]新翻译' }
+    const result = { ...timed, tlyric: '[00:01.000]你好' }
     getLyric.mockResolvedValue(result)
     expect(await request()).toEqual(plain)
     await settle()
@@ -640,7 +657,7 @@ describe('按来源优先级取词及后台升级', () => {
   it('无音频时共享内存歌词，音频落盘时写入对应边车', async () => {
     findMany.mockResolvedValue([])
     getLyric.mockResolvedValue({ lxlyric: timed.lxlyric })
-    const expected = timed
+    const expected = { ...timed, tlyric: null }
     expect(await request()).toEqual(expected)
     expect(await request()).toEqual(expected)
     const files = disk({})

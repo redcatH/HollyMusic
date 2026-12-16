@@ -108,12 +108,17 @@ export function normalizeLyricResult(result: unknown): LyricResult | null {
   const raw = normalizeLyricPayload(fields.lyric)
   const lx = normalizeLyricPayload(fields.lxlyric)
   const markers = /<\d+,\d+(?:,\d+)?>/g
-  const lyric = (raw || lx).replace(markers, '').trim()
+  const clean = (text: string) => {
+    const stripped = text.replace(markers, '').trim()
+    const content = stripped.replace(/\[(?:\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?|(?:ar|ti|al|by|offset|length|re|ve|kuwo):[^\]\r\n]*)\]/gi, '')
+    return content.trim() ? stripped : ''
+  }
+  const lyric = clean(raw) || clean(lx)
   if (!lyric) return null
   const lxlyric = [lx, raw].find(value => value && value !== lyric &&
     parseLyricTrack(lyric, value).lines.some(line => line.words?.length))
   return {
-    lyric, tlyric: normalizeLyricPayload(fields.tlyric).replace(markers, '').trim() || null,
+    lyric, tlyric: clean(normalizeLyricPayload(fields.tlyric)) || null,
     ...(lxlyric && { lxlyric }),
   }
 }
