@@ -1,10 +1,3 @@
-/**
- * 歌词 service
- *
- * 独立实现（不依赖 lib/subsonic-*.ts），复用 musicSourceManager.getLyric
- * 与第三方 API（api.lrc.cx）回退。逻辑与 subsonic-metadata.ts 的私有函数保持一致。
- */
-
 import fsp from 'fs/promises'
 import path from 'path'
 import { getAudioServeConfig } from '@/lib/audio-serve'
@@ -13,26 +6,33 @@ import { prisma } from '@/lib/db'
 import { logger } from '@/lib/logger'
 import { musicSourceManager } from '@/lib/music-source-manager'
 import { VALID_QUALITIES } from '@/lib/quality-options'
-import { getLyricSidecarPath, getTranslationLyricSidecarPath } from '@/lib/server/lyric-cache'
-import { decodeLyricEntities } from '@/lib/server/lyric-decode'
-import { normalizeStructuredLyricText } from '@/lib/server/lyric-normalize'
+import { getLyricSidecarPath, getTranslationLyricSidecarPath, getWordLyricSidecarPath } from '@/lib/server/lyric-cache'
+import { normalizeLyricResult, type LyricRequestStatus, type LyricResult } from '@/lib/server/lyric-normalize'
 import { getMusicAudioCacheKeyPrefix, getMusicAudioTrackKey } from '@/lib/server/music-audio-cache-key'
-import { fetchNativeLyric } from '@/lib/server/music-lyric'
+import { fetchNativeLyric, parseKuwoLrcx } from '@/lib/server/music-lyric'
 import type { MusicInfo } from '@/lib/types/music'
 
-export interface ParsedLyricLine {
-  time: number // 毫秒
-  text: string
-}
-export interface ParsedLyric {
-  offset: number // 毫秒
-  lines: ParsedLyricLine[]
+export { parseLrcTrack as parseLrc, type ParsedLyric, type ParsedLyricLine } from '@/lib/utils/lrc'
+
+type SidecarPaths = NonNullable<ReturnType<typeof resolveSidecarPaths>>
+type CachedLyric = { result: LyricResult; paths?: SidecarPaths }
+
+type DiskLookup = { cached?: CachedLyric; target?: SidecarPaths }
+
+interface UpgradeTask {
+  readonly promise: Promise<void>
+  readonly snapshot: Readonly<LyricResult>
 }
 
-type LyricResult = { lyric: string; tlyric: string | null }
-
-const preciseLyricInflight = new Map<string, Promise<LyricResult | null>>()
-const PRECISE_LYRIC_MISS_TTL_MS = 60_000
+const foreground = new Map<string, Promise<CachedLyric | null>>()
+const titleSearches = new Map<string, Promise<LyricResult | null>>()
+const invalidatedReads = new Set<string>()
+const upgrades = new Map<string, UpgradeTask>()
+const writes = new Map<string, Promise<void>>()
+const TITLE_SEARCH_TTL_MS = 5 * 60_000
+const FAILURE_RETRY_MS = 5 * 60_000
+const PLAIN_RETRY_MS = 24 * 60 * 60_000
+const MEMORY_LYRIC_TTL_MS = 2 * PLAIN_RETRY_MS
 const LEGACY_AUDIO_QUALITIES = ['128k', '320k', 'flac', 'flac24bit'] as const
 
 function getAudioCacheRecords(prefix: string, qualities: readonly string[] = VALID_QUALITIES): Promise<Array<{ filePath: string }>> {
@@ -46,13 +46,14 @@ function getAudioCacheRecords(prefix: string, qualities: readonly string[] = VAL
 function resolveSidecarPaths(
   cacheDir: string,
   relativeAudioPath: string
-): { audioPath: string; lyricPath: string; translationPath: string } | null {
+): { audioPath: string; lyricPath: string; translationPath: string; wordPath: string } | null {
   const audioPath = path.resolve(cacheDir, relativeAudioPath)
   const relative = path.relative(cacheDir, audioPath)
   if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) return null
   return {
     audioPath,
     lyricPath: getLyricSidecarPath(audioPath),
+    wordPath: getWordLyricSidecarPath(audioPath),
     translationPath: getTranslationLyricSidecarPath(audioPath),
   }
 }
@@ -66,136 +67,276 @@ async function fileExists(filePath: string): Promise<boolean> {
   }
 }
 
-async function readCachedLyric(prefix: string, cacheDir: string, qualities?: readonly string[]): Promise<LyricResult | null> {
+async function readCachedLyric(prefix: string, cacheDir: string, qualities?: readonly string[]): Promise<DiskLookup> {
   const records = await getAudioCacheRecords(prefix, qualities)
+  const lookup: DiskLookup = {}
   for (const record of records) {
     const paths = resolveSidecarPaths(cacheDir, record.filePath)
     if (!paths) continue
     try {
       if (!(await fileExists(paths.audioPath))) continue
+      lookup.target ??= paths
       const lyric = (await fsp.readFile(paths.lyricPath, 'utf-8')).trim()
       if (lyric) {
         const tlyric = await fsp.readFile(paths.translationPath, 'utf-8').catch(() => '')
-        return { lyric, tlyric: tlyric.trim() || null }
+        const lxlyric = (await fsp.readFile(paths.wordPath, 'utf-8').catch(() => '')).trim()
+        const result = normalizeLyricResult({ lyric, tlyric, lxlyric })
+        if (result?.lxlyric) return { cached: { result, paths } }
+        if (result) lookup.cached ??= { result, paths }
       }
     } catch {
       // 文件不可用时继续检查其他音质。
     }
   }
-  return null
+  return lookup
 }
 
-async function getCachedNativeLyric(musicInfo: MusicInfo, trackKey: string): Promise<LyricResult | null> {
+async function inspectDisk(musicInfo: MusicInfo, trackKey: string): Promise<DiskLookup> {
   const config = getAudioServeConfig()
-  if (!config.enabled) return null
+  if (!config.enabled) return {}
 
   try {
-    let cached = await readCachedLyric(getMusicAudioCacheKeyPrefix(trackKey), config.cacheDir)
+    const lookup = await readCachedLyric(getMusicAudioCacheKeyPrefix(trackKey), config.cacheDir)
     // 旧版酷狗使用 Audioid 写缓存键，同一 Audioid 可能对应多个版本。
-    if (!cached && musicInfo.source !== 'kg') {
-      cached = await readCachedLyric(`${trackKey}:`, config.cacheDir, LEGACY_AUDIO_QUALITIES)
+    if (!lookup.cached && musicInfo.source !== 'kg') {
+      const legacy = await readCachedLyric(`${trackKey}:`, config.cacheDir, LEGACY_AUDIO_QUALITIES)
+      lookup.cached = legacy.cached
+      lookup.target ??= legacy.target
+    }
+    const { cached } = lookup
+    // 早期酷我缓存将译文混在原文和 LX 两份文件里。只拆分同一正文，避免二次解码字标记。
+    const result = cached?.result
+    if (musicInfo.source === 'kw' && cached && result?.lxlyric && !result.tlyric &&
+      result.lxlyric.replace(/<\d+,\d+(?:,\d+)?>/g, '') === result.lyric) {
+      const separated = parseKuwoLrcx(result.lxlyric.replace(/\[kuwo:[^\]]*\]/gi, ''))
+      if (separated?.tlyric) cached.result = separated
     }
     if (cached) logger.debug('[lyrics] disk cache hit', { trackKey })
-    return cached
+    return lookup
   } catch (err) {
     logger.debug('[lyrics] disk cache read failed', { trackKey, err })
   }
-  return null
+  return {}
 }
 
-async function persistNativeLyric(trackKey: string, lyric: LyricResult): Promise<void> {
-  const config = getAudioServeConfig()
-  if (!config.enabled) return
-
+/** 先写好整组临时文件，再逐个原子替换。保留备份直到最后一个文件提交成功。 */
+async function replaceSidecars(paths: SidecarPaths, result: LyricResult): Promise<void> {
+  const suffix = `.tmp-${process.pid}-${crypto.randomUUID()}`
+  const entries = [
+    { file: paths.translationPath, text: result.tlyric },
+    { file: paths.wordPath, text: result.lxlyric },
+    { file: paths.lyricPath, text: result.lyric },
+  ].map(entry => ({ ...entry, temp: entry.file + suffix, backup: entry.file + suffix + '.bak', exists: false }))
+  const committed: typeof entries = []
+  const cleanup = new Set(entries.flatMap(entry => [entry.temp, entry.backup]))
   try {
-    const records = await getAudioCacheRecords(getMusicAudioCacheKeyPrefix(trackKey))
-    if (!records.length) return
-
-    const existingPaths = (await Promise.all(records.map(async record => {
-      const paths = resolveSidecarPaths(config.cacheDir, record.filePath)
-      return paths && await fileExists(paths.audioPath) ? paths : null
-    }))).filter((paths): paths is NonNullable<ReturnType<typeof resolveSidecarPaths>> => paths !== null)
-    if (!existingPaths.length) return
-
-    // 首次缓存只写入一份歌词，放在当前最近使用且实际存在的音频旁。
-    const targetPaths = existingPaths[0]
-
-    await writeTextAtomically(targetPaths.lyricPath, lyric.lyric)
-    if (lyric.tlyric) {
-      await writeTextAtomically(targetPaths.translationPath, lyric.tlyric)
-    } else {
-      await fsp.unlink(targetPaths.translationPath).catch(() => {})
+    for (const entry of entries) {
+      if (entry.text) await fsp.writeFile(entry.temp, entry.text, 'utf-8')
+      try {
+        await fsp.copyFile(entry.file, entry.backup)
+        entry.exists = true
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+      }
     }
-
-    logger.info('[lyrics] cached precise source lyric to disk', { trackKey })
-  } catch (err) {
-    // 歌词缓存失败不应影响播放或正常的歌词响应。
-    logger.warn('[lyrics] disk cache write failed', { trackKey, err })
-  }
-}
-
-async function writeTextAtomically(filePath: string, content: string): Promise<void> {
-  const tempPath = `${filePath}.tmp-${process.pid}-${Date.now()}`
-  await fsp.writeFile(tempPath, content, 'utf-8')
-  try {
-    await fsp.rename(tempPath, filePath)
+    for (const entry of entries) {
+      if (entry.text) await fsp.rename(entry.temp, entry.file)
+      else if (entry.exists) await fsp.unlink(entry.file)
+      else continue
+      committed.push(entry)
+    }
   } catch (error) {
-    await fsp.unlink(tempPath).catch(() => {})
+    for (const entry of committed.reverse()) {
+      try {
+        if (entry.exists) await fsp.rename(entry.backup, entry.file)
+        else await fsp.unlink(entry.file)
+      } catch (rollbackError) {
+        cleanup.delete(entry.backup)
+        logger.error('[lyrics] sidecar rollback failed', { backup: entry.backup, rollbackError })
+      }
+    }
     throw error
+  } finally {
+    await Promise.all([...cleanup].map(file => fsp.unlink(file).catch(() => {})))
   }
 }
 
-async function fetchPreciseLyric(musicInfo: MusicInfo): Promise<LyricResult | null> {
-  const trackKey = getMusicAudioTrackKey(musicInfo)
-  const running = preciseLyricInflight.get(trackKey)
-  if (running) return running
-  const missKey = `lyrics:precise-miss:${trackKey}`
-  const task = (async () => {
-    const cached = await getCachedNativeLyric(musicInfo, trackKey)
-    if (cached) return cached
-    if (searchCache.get(missKey) === true) return null
+function memoryKey(trackKey: string): string {
+  return `lyrics:pending:${trackKey}`
+}
 
-    // 原生接口优先，渠道音源脚本兜底。两者均按曲目标识取词。
-    const result = normalizeLyricResult(await fetchNativeLyric(musicInfo))
-      ?? await fetchSourceLyric(musicInfo)
-    if (result) {
-      await persistNativeLyric(trackKey, result)
-    } else {
-      searchCache.set(missKey, true, PRECISE_LYRIC_MISS_TTL_MS)
+function retryKey(trackKey: string): string {
+  return `lyrics:upgrade:${trackKey}`
+}
+
+function pendingLyric(trackKey: string): LyricResult | null {
+  return searchCache.get(memoryKey(trackKey)) as LyricResult | null
+}
+
+/** 只串行化磁盘检查与提交。每次通知都排到队尾，重新确认音频和待写歌词。 */
+function persistLyricForMusic(musicInfo: MusicInfo, trackKey: string, original?: CachedLyric): Promise<void> {
+  const previous = writes.get(trackKey) ?? Promise.resolve()
+  const task = previous.then(async () => {
+    const pending = pendingLyric(trackKey)
+    if (!pending) return
+    const { cached, target } = await inspectDisk(musicInfo, trackKey)
+    if (pendingLyric(trackKey) !== pending) return
+
+    // 只允许升级发起时读到的那份普通歌词。其他任务已写入的版本优先。
+    if (cached) {
+      if (!original || cached.result.lxlyric ||
+        cached.result.lyric !== original.result.lyric || cached.result.tlyric !== original.result.tlyric ||
+        (original.paths && cached.paths?.audioPath !== original.paths.audioPath)) {
+        searchCache.delete(memoryKey(trackKey))
+        return
+      }
+    } else if (original?.paths) {
+      // 升级期间原音频或边车已清理，不恢复已删除的版本。
+      searchCache.delete(memoryKey(trackKey))
+      return
     }
-    return result
-  })().finally(() => preciseLyricInflight.delete(trackKey))
-  preciseLyricInflight.set(trackKey, task)
+    const paths = cached?.paths ?? target
+    if (!paths) return
+    // 提交可能在一次跨文件读取中完整结束。只标记当前在途的同曲读取。
+    if (foreground.has(trackKey)) invalidatedReads.add(trackKey)
+    await replaceSidecars(paths, pending)
+    if (pendingLyric(trackKey) === pending) searchCache.delete(memoryKey(trackKey))
+  }).catch(error => {
+    if (original) recordRetry(trackKey, true)
+    logger.warn('[lyrics] cache save failed', { trackKey, error })
+  }).finally(() => {
+    if (writes.get(trackKey) === task) writes.delete(trackKey)
+  })
+  writes.set(trackKey, task)
   return task
 }
 
-/**
- * 从已配置的渠道音源脚本取词。脚本调用携带当前 source + MusicInfo，
- * 结果可作为渠道内歌词缓存；不包含按标题搜索的公共 API 回退。
- */
-async function fetchSourceLyric(musicInfo: MusicInfo): Promise<LyricResult | null> {
+/** 平台内部自行回退。首份有效歌词即为最终结果，所有字段来自同一来源。 */
+async function fetchFromSources(musicInfo: MusicInfo, status: LyricRequestStatus): Promise<LyricResult | null> {
   try {
-    return normalizeLyricResult(await musicSourceManager.getLyric(musicInfo, 5000))
-  } catch (err) {
-    logger.debug('[lyrics] musicSourceManager.getLyric failed:', err)
+    const native = normalizeLyricResult(await fetchNativeLyric(musicInfo, status))
+    if (native) return native
+  } catch (error) {
+    status.failed = true
+    logger.debug('[lyrics] native lyric unavailable', error)
+  }
+  try {
+    return normalizeLyricResult(await musicSourceManager.getLyric(musicInfo, 5000, status))
+  } catch (error) {
+    status.failed = true
+    logger.debug('[lyrics] custom lyric unavailable', error)
     return null
   }
 }
 
-/** 音频缓存可用时触发，按曲目标识补齐精确歌词。 */
+function recordRetry(trackKey: string, failed: boolean): void {
+  searchCache.set(retryKey(trackKey), true, failed ? FAILURE_RETRY_MS : PLAIN_RETRY_MS)
+}
+
+function scheduleUpgrade(musicInfo: MusicInfo, trackKey: string, cached: CachedLyric): void {
+  if (cached.result.lxlyric || upgrades.has(trackKey) || searchCache.get(retryKey(trackKey))) return
+  const snapshot = Object.freeze({ ...cached.result })
+  const status = { failed: false }
+  const task = Promise.resolve().then(() => fetchFromSources(musicInfo, status)).then(async next => {
+    if (!next?.lxlyric) {
+      recordRetry(trackKey, status.failed || !next)
+      return
+    }
+    const pending = pendingLyric(trackKey)
+    if (pending && pending !== cached.result) return
+    searchCache.set(memoryKey(trackKey), next, MEMORY_LYRIC_TTL_MS)
+    searchCache.delete(retryKey(trackKey))
+    await persistLyricForMusic(musicInfo, trackKey, cached)
+  }).catch(error => {
+    recordRetry(trackKey, true)
+    logger.warn('[lyrics] background upgrade failed', { trackKey, error })
+  }).finally(() => upgrades.delete(trackKey))
+  upgrades.set(trackKey, { promise: task, snapshot })
+}
+
+/** Web、Subsonic 和音频就绪回调共享精确取词，不等待落盘或按标题搜索。 */
+function getPreciseLyric(musicInfo: MusicInfo, trackKey: string): Promise<CachedLyric | null> {
+  const running = foreground.get(trackKey)
+  if (running) return running
+  const task = loadPreciseLyric(musicInfo, trackKey).finally(() => {
+    invalidatedReads.delete(trackKey)
+    foreground.delete(trackKey)
+  })
+  foreground.set(trackKey, task)
+  return task
+}
+
+async function loadPreciseLyric(musicInfo: MusicInfo, trackKey: string): Promise<CachedLyric | null> {
+  // 提交中只返回完整内存结果，不读取正在逐个替换的边车。
+  const pending = pendingLyric(trackKey)
+  if (pending && writes.has(trackKey)) return { result: pending }
+  let { cached } = await inspectDisk(musicInfo, trackKey)
+  while (invalidatedReads.delete(trackKey)) {
+    const upgrade = upgrades.get(trackKey)
+    if (upgrade) return { result: upgrade.snapshot }
+    // 提交已经结束，丢弃可能跨版本的读取结果，重读整组文件。
+    cached = (await inspectDisk(musicInfo, trackKey)).cached
+  }
+  const memory = pendingLyric(trackKey)
+  if (cached) {
+    if (memory && writes.has(trackKey)) return { result: memory }
+    // 回滚或其他任务提交后，磁盘版本优先，不让过期的待写结果阻止下次升级。
+    if (memory) searchCache.delete(memoryKey(trackKey))
+    return cached
+  }
+  if (memory) return { result: memory }
+
+  const missKey = `lyrics:precise-miss:${trackKey}`
+  if (searchCache.get(missKey)) return null
+  const status = { failed: false }
+  const result = await fetchFromSources(musicInfo, status)
+  if (!result) {
+    searchCache.set(missKey, true, FAILURE_RETRY_MS)
+    return null
+  }
+  if (!result.lxlyric) recordRetry(trackKey, status.failed)
+  searchCache.set(memoryKey(trackKey), result, MEMORY_LYRIC_TTL_MS)
+  return { result }
+}
+
+/** onCached 已在音频响应之外运行。等待取词和升级时不占用写入队列。 */
 export async function cacheNativeLyricForMusic(musicInfo: MusicInfo): Promise<void> {
-  await fetchPreciseLyric(musicInfo)
+  const trackKey = getMusicAudioTrackKey(musicInfo)
+  if (!upgrades.has(trackKey)) {
+    const cached = await getPreciseLyric(musicInfo, trackKey)
+    if (!cached || cached.paths) return
+  }
+  await upgrades.get(trackKey)?.promise
+  await persistLyricForMusic(musicInfo, trackKey)
 }
 
-function normalizeLyricResult(result: LyricResult | null): LyricResult | null {
-  if (!result?.lyric) return null
-  const lyric = normalizeLyricPayload(result.lyric)
-  if (!lyric) return null
-  return { lyric, tlyric: result.tlyric ? normalizeLyricPayload(result.tlyric) || null : null }
-}
+export async function fetchLyricForMusic(musicInfo: MusicInfo): Promise<LyricResult | null> {
+  const trackKey = getMusicAudioTrackKey(musicInfo)
+  const upgrade = upgrades.get(trackKey)
+  if (upgrade) return upgrade.snapshot
+  const cached = await getPreciseLyric(musicInfo, trackKey)
+  if (cached) {
+    scheduleUpgrade(musicInfo, trackKey, cached)
+    if (!cached.paths && !upgrades.has(trackKey) && !writes.has(trackKey)) {
+      void persistLyricForMusic(musicInfo, trackKey)
+    }
+    return cached.result
+  }
 
-function normalizeLyricPayload(value: string): string {
-  return normalizeStructuredLyricText(decodeLyricEntities(value).trim()).trim()
+  // 标题匹配不能成为音频边车或后台升级的输入。
+  const titleKey = `lyrics:title:${trackKey}`
+  const byTitle = searchCache.get(titleKey) as LyricResult | null
+  if (byTitle) return byTitle
+  const running = titleSearches.get(trackKey)
+  if (running) return running
+  const title = musicInfo.name || ''
+  const task = fetchLyricsFromAPI(title, musicInfo.albumName || title, musicInfo.singer || '').then(text => {
+    const fallback = normalizeLyricResult(text)
+    if (fallback) searchCache.set(titleKey, fallback, TITLE_SEARCH_TTL_MS)
+    return fallback
+  }).finally(() => titleSearches.delete(trackKey))
+  titleSearches.set(trackKey, task)
+  return task
 }
 
 /**
@@ -224,15 +365,11 @@ async function fetchLyricsFromAPI(title: string, album: string, artist: string):
     const url = `https://api.lrc.cx/lyrics?${new URLSearchParams(params).toString()}`
     logger.info('[lyrics] fetching from API:', url)
 
-    const controller = new AbortController()
-    const timeoutId = setTimeout(() => controller.abort(), 5000)
-
     const response = await fetch(url, {
       method: 'GET',
-      signal: controller.signal,
+      signal: AbortSignal.timeout(5000),
       headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36' },
     })
-    clearTimeout(timeoutId)
 
     if (!response.ok) {
       logger.warn('[lyrics] API returned status:', response.status)
@@ -241,75 +378,9 @@ async function fetchLyricsFromAPI(title: string, album: string, artist: string):
 
     const text = await response.text()
     if (!text || text.trim().length === 0) return null
-    // 回退源同样可能返回实体编码歌词（不经过 extractLyric，此处解码）
-    return decodeLyricEntities(text)
+    return text
   } catch (err) {
     logger.warn('[lyrics] API error:', err)
     return null
   }
-}
-
-/**
- * 统一歌词获取：音源优先，第三方 API 回退。
- * 返回 { lyric, tlyric } 或 null。
- */
-export async function fetchLyricForMusic(musicInfo: MusicInfo): Promise<LyricResult | null> {
-  const title = musicInfo.name || ''
-  const artist = musicInfo.singer || ''
-  const album = musicInfo.albumName || ''
-
-  const preciseLyric = await fetchPreciseLyric(musicInfo)
-  if (preciseLyric) return preciseLyric
-
-  const text = await fetchLyricsFromAPI(title, album || title, artist)
-  const lyric = text ? normalizeLyricPayload(text) : ''
-  if (lyric) return { lyric, tlyric: null }
-
-  return null
-}
-
-// 匹配单个时间标签：[mm:ss] / [mm:ss.xx] / [mm:ss.xxx] / [h:mm:ss.xxx]
-const LRC_TIME_TAG = /\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]/g
-// 全局 offset 标签：[offset:毫秒]（正数表示歌词提前）
-const LRC_OFFSET_TAG = /\[offset:\s*(-?\d+)\]/i
-
-/**
- * 将 LRC 文本解析为带时间戳的行数组。
- * - 支持一行多时间标签
- * - 解析全局 [offset:] 偏移（毫秒）
- * - 忽略 [ti:]/[ar:]/[al:]/[by:] 等 ID 标签
- * - 结果按 time 升序，time 单位为毫秒
- */
-export function parseLrc(lrcText: string): ParsedLyric {
-  const result: ParsedLyric = { offset: 0, lines: [] }
-  if (!lrcText) return result
-
-  const offsetMatch = LRC_OFFSET_TAG.exec(lrcText)
-  if (offsetMatch) result.offset = parseInt(offsetMatch[1], 10) || 0
-
-  const tagStrip = /\[\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?\]/g
-
-  for (const raw of lrcText.split(/\r\n|\r|\n/)) {
-    const line = raw.trim()
-    if (!line) continue
-
-    LRC_TIME_TAG.lastIndex = 0
-    const times: number[] = []
-    let m: RegExpExecArray | null
-    while ((m = LRC_TIME_TAG.exec(line)) !== null) {
-      const min = parseInt(m[1], 10) || 0
-      const sec = parseInt(m[2], 10) || 0
-      const frac = m[3] ? parseInt(m[3].padEnd(3, '0'), 10) || 0 : 0
-      times.push(min * 60000 + sec * 1000 + frac)
-    }
-    if (times.length === 0) continue
-
-    const text = line.replace(tagStrip, '').trim()
-    if (!text) continue
-
-    for (const time of times) result.lines.push({ time, text })
-  }
-
-  result.lines.sort((a, b) => a.time - b.time)
-  return result
 }

@@ -1,9 +1,13 @@
-import { logger } from '@/lib/logger'
-import type { MusicInfo } from '@/lib/types/music'
-import { inflate } from 'zlib'
 import { promisify } from 'util'
+import { inflate } from 'zlib'
+import { decryptQrc } from 'qrc-decoder'
+import { eapi } from '../music-core/wy-eapi.js'
+import type { LyricRequestStatus } from './lyric-normalize'
+import { logger } from '@/lib/logger'
+import { parseLrcTrack } from '@/lib/utils/lrc'
+import type { MusicInfo } from '@/lib/types/music'
 
-export type NativeLyricResult = { lyric: string; tlyric: string | null }
+export type NativeLyricResult = { lyric: string; tlyric: string | null; lxlyric?: string }
 
 type KuwoLyricLine = {
   time?: unknown
@@ -13,6 +17,8 @@ type KuwoLyricLine = {
 type KugouLyricCandidate = {
   id?: unknown
   accesskey?: unknown
+  krctype?: unknown
+  contenttype?: unknown
   song?: unknown
   singer?: unknown
 }
@@ -28,15 +34,10 @@ function formatLrcTimestamp(milliseconds: number): string {
   return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}.${String(fraction).padStart(3, '0')}`
 }
 
-async function fetchWithTimeout(url: string, init: RequestInit): Promise<Response | null> {
-  const controller = new AbortController()
-  const timeoutId = setTimeout(() => controller.abort(), REQUEST_TIMEOUT)
-  try {
-    const response = await fetch(url, { ...init, signal: controller.signal })
-    return response.ok ? response : null
-  } finally {
-    clearTimeout(timeoutId)
-  }
+async function fetchWithTimeout(status: LyricRequestStatus, url: string, init: RequestInit): Promise<Response | null> {
+  const response = await fetch(url, { ...init, signal: AbortSignal.timeout(REQUEST_TIMEOUT) })
+  if (!response.ok) status.failed = true
+  return response.ok ? response : null
 }
 
 function decodeBase64(value: unknown): string {
@@ -104,14 +105,39 @@ export function parseKuwoLyricsPayload(payload: unknown): string | null {
   return lines.length > 0 ? lines.join('\n') : null
 }
 
-function parseMiguMrc(text: string): string | null {
-  const lines = text.replace(/\r/g, '').split('\n').flatMap(raw => {
+// YRC 前置绝对时间，MRC/QRC 后置绝对时间，KRC 前置行内偏移。统一为 LX 行内毫秒。
+export function parseTimedLyrics(text: string, format: 'yrc' | 'mrc' | 'qrc' | 'krc'): NativeLyricResult | null {
+  const plain: string[] = []
+  const timed: string[] = []
+  for (const raw of text.split(/\r?\n/)) {
     const match = raw.match(/^\s*\[(\d+),\d+\](.*)$/)
-    if (!match) return []
-    const lyric = match[2].replace(/\(\d+,\d+\)/g, '').trim()
-    return lyric ? [`[${formatLrcTimestamp(Number(match[1]))}]${lyric}`] : []
-  })
-  return lines.length > 0 ? lines.join('\n') : null
+    if (!match) continue
+    const start = Number(match[1])
+    const tag = `[${formatLrcTimestamp(start)}]`
+    const marker = (_: string, time: string, duration: string) =>
+      `<${Math.max(0, Number(time) - start)},${duration}>`
+    let body = match[2]
+    if (format === 'yrc') body = body.replace(/\((\d+),(\d+),\d+\)/g, marker)
+    if (format === 'mrc' || format === 'qrc') {
+      let cursor = 0
+      let words = ''
+      for (const word of body.matchAll(/\((\d+),(\d+)\)/g)) {
+        words += marker('', word[1], word[2]) + body.slice(cursor, word.index)
+        cursor = word.index + word[0].length
+      }
+      body = words + body.slice(cursor)
+    }
+    if (format === 'krc') body = body.replace(/<(\d+),(\d+),\d+>/g, '<$1,$2>')
+    const content = body.replace(/<\d+,\d+>/g, '').trim()
+    if (!content) continue
+    plain.push(tag + content)
+    timed.push(tag + body)
+  }
+  const lxlyric = timed.join('\n')
+  return plain.length ? {
+    lyric: plain.join('\n'), tlyric: null,
+    ...(/<\d+,\d+>/.test(lxlyric) && { lxlyric }),
+  } : null
 }
 
 /** 咪咕 MRC 的 XXTEA 解密；实现与 lxserver 保持相同的歌曲源协议。 */
@@ -174,18 +200,20 @@ function decryptMiguMrc(data: string): string {
   }).join('')
 }
 
-async function fetchKuwoLyric(songmid: string): Promise<NativeLyricResult | null> {
-  const response = await fetchWithTimeout(
+async function fetchKuwoLyric(status: LyricRequestStatus, songmid: string): Promise<NativeLyricResult | null> {
+  try {
+    const timed = await fetchKuwoEncryptedLyric(status, songmid)
+    if (timed) return timed
+  } catch (error) {
+    status.failed = true
+    logger.debug('[lyrics] Kuwo LRCX unavailable', error)
+  }
+  const response = await fetchWithTimeout(status,
     `https://m.kuwo.cn/newh5/singles/songinfoandlrc?musicId=${encodeURIComponent(songmid)}`,
     { headers: { 'User-Agent': 'Mozilla/5.0' } },
   )
-  if (!response) return null
-  const lyric = parseKuwoLyricsPayload(await response.json())
-  if (lyric) return { lyric, tlyric: null }
-
-  // 旧移动端接口对部分歌曲会返回“音乐查询失败”。与 lxserver 保持一致，
-  // 此时使用歌曲 ID 请求加密歌词接口，仍是渠道内精确查询，不会退化为标题匹配。
-  return fetchKuwoEncryptedLyric(songmid)
+  const lyric = response ? parseKuwoLyricsPayload(await response.json()) : null
+  return lyric ? { lyric, tlyric: null } : null
 }
 
 function buildKuwoEncryptedLyricParam(songmid: string): string {
@@ -199,7 +227,56 @@ function buildKuwoEncryptedLyricParam(songmid: string): string {
   return encoded.toString('base64')
 }
 
-async function decodeKuwoEncryptedLyric(raw: Buffer): Promise<string | null> {
+/** 酷我有两种双语排布：译文跟随同时间原文，或借用下一句的时间并排在它之前。 */
+export function parseKuwoLrcx(decoded: string): NativeLyricResult | null {
+  const { lines, offset } = parseLrcTrack(decoded)
+  if (!lines.length) return null
+  const keyTag = decoded.match(/\[kuwo:([0-7]+)\]/i)
+  // 缺少密钥标签时，带负数的行仍使用默认系数，同一首歌内不能逐字切换编码方式。
+  const encoded = !!keyTag || /<(?:-\d+,|\d+,-)/.test(decoded)
+  const factor = keyTag ? parseInt(keyTag[1], 8) : 11
+  const scale = Math.trunc(factor / 10)
+  const lengthScale = factor % 10
+  const tags = /<(-?\d+),(-?\d+)(?:,-?\d+)?>/g
+  const marked = (text: string) => /<-?\d+,-?\d+(?:,-?\d+)?>/.test(text)
+  const main: string[] = []
+  const translation: string[] = []
+  const timed: string[] = []
+  const track = (rows: string[]) => (offset ? `[offset:${offset}]\n` : '') + rows.join('\n')
+  let previous = ''
+  for (let i = 0; i < lines.length;) {
+    const first = i
+    const time = lines[i].time
+    const stamp = `[${formatLrcTimestamp(time)}]`
+    while (i < lines.length && lines[i].time === time) i++
+    const group = lines.slice(first, i)
+    const original = group.findIndex(line => marked(line.text))
+    for (const [index, { text }] of group.entries()) {
+      const plain = text.replace(tags, '').trim()
+      if (!plain) continue
+      if (!marked(text) && original !== -1) {
+        translation.push((index < original && previous ? previous : stamp) + plain)
+        continue
+      }
+      main.push(stamp + plain)
+      if (!marked(text) || !scale || !lengthScale) continue
+      const words = text.replace(tags, (tag, a, b) => {
+        if (!encoded) return tag
+        const start = Math.round(Math.abs(Number(a) + Number(b)) / (2 * scale))
+        const duration = Math.round(Math.abs(Number(a) - Number(b)) / (2 * lengthScale))
+        return `<${start},${duration}>`
+      })
+      if (/<\d+,[1-9]\d*(?:,\d+)?>/.test(words)) timed.push(stamp + words)
+    }
+    previous = stamp
+  }
+  return main.length ? {
+    lyric: track(main), tlyric: translation.length ? track(translation) : null,
+    ...(timed.length && { lxlyric: track(timed) }),
+  } : null
+}
+
+async function decodeKuwoEncryptedLyric(raw: Buffer, status: LyricRequestStatus): Promise<NativeLyricResult | null> {
   const headerEnd = raw.indexOf(Buffer.from('\r\n\r\n'))
   if (!raw.subarray(0, 10).toString('utf8').toLowerCase().startsWith('tp=content') || headerEnd < 0) {
     return null
@@ -217,41 +294,121 @@ async function decodeKuwoEncryptedLyric(raw: Buffer): Promise<string | null> {
     const decoded = new TextDecoder('gb18030').decode(encrypted).trim()
     if (!decoded) return null
 
-    // 将逐字歌词的 <start,duration> 标记还原成普通 LRC，保证通用客户端都能显示。
-    const lyric = decoded.replace(/<-?\d+,-?\d+(?:,-?\d+)?>/g, '').trim()
-    return /\[\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?\]/.test(lyric) ? lyric : null
+    return parseKuwoLrcx(decoded)
   } catch (error) {
+    status.failed = true
     logger.debug('[lyrics] Kuwo encrypted lyric decode failed', error)
     return null
   }
 }
 
-async function fetchKuwoEncryptedLyric(songmid: string): Promise<NativeLyricResult | null> {
+async function fetchKuwoEncryptedLyric(status: LyricRequestStatus, songmid: string): Promise<NativeLyricResult | null> {
   const param = buildKuwoEncryptedLyricParam(songmid)
-  const response = await fetchWithTimeout(`http://newlyric.kuwo.cn/newlyric.lrc?${param}`, {
+  const response = await fetchWithTimeout(status, `http://newlyric.kuwo.cn/newlyric.lrc?${param}`, {
     headers: { 'User-Agent': 'Mozilla/5.0' },
   })
   if (!response) return null
 
-  const lyric = await decodeKuwoEncryptedLyric(Buffer.from(await response.arrayBuffer()))
-  return lyric ? { lyric, tlyric: null } : null
+  return decodeKuwoEncryptedLyric(Buffer.from(await response.arrayBuffer()), status)
 }
 
-async function fetchQQMusicLyric(songmid: string): Promise<NativeLyricResult | null> {
+function decodeQQTrack(value: unknown): string {
+  if (typeof value !== 'string' || !value || value.length > 524288) return ''
+  try {
+    const raw = /^[\da-f]+$/i.test(value) && value.length % 16 === 0 ? decryptQrc(value) : value
+    const content = raw.match(/LyricContent="([\s\S]*?)"\s*\/>/)?.[1] ?? raw
+    return decodeHtmlEntities(content).trim()
+  } catch (error) {
+    logger.debug('[lyrics] QQ QRC decode failed', error)
+    return ''
+  }
+}
+
+async function fetchQQWordLyric(status: LyricRequestStatus, songId: number): Promise<NativeLyricResult | null> {
+  const response = await fetchWithTimeout(status, 'https://u.y.qq.com/cgi-bin/musicu.fcg', {
+    method: 'POST',
+    headers: { Referer: 'https://y.qq.com', 'User-Agent': 'Mozilla/5.0', 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      comm: { ct: '19', cv: '1859', uin: '0' },
+      req: {
+        method: 'GetPlayLyricInfo', module: 'music.musichallSong.PlayLyricInfo',
+        param: {
+          songID: songId, format: 'json', crypt: 1, ct: 19, cv: 1873, interval: 0, type: -1,
+          qrc: 1, qrc_t: 0, lrc_t: 0, trans: 1, trans_t: 0, roma: 0, roma_t: 0,
+        },
+      },
+    }),
+  })
+  if (!response) return null
+  const payload = await response.json()
+  const data = payload?.req?.data
+  if (payload?.code !== 0 || payload.req?.code !== 0 || !data || Number(data.songID) !== songId) {
+    status.failed = true
+    return null
+  }
+  const decoded = decodeQQTrack(data.lyric)
+  const timed = parseTimedLyrics(decoded, 'qrc')
+  if (!timed?.lxlyric) {
+    if (data.lyric && !/\[\d+:\d+/.test(decoded)) status.failed = true
+    return null
+  }
+  const translation = decodeQQTrack(data.trans)
+  const tlyric = parseTimedLyrics(translation, 'qrc')?.lyric
+    ?? (/\[\d+:\d+/.test(translation) ? translation : null)
+  return { ...timed, tlyric }
+}
+
+async function fetchQQMusicLyric(status: LyricRequestStatus, musicInfo: MusicInfo): Promise<NativeLyricResult | null> {
+  // 逐字接口使用数字 songID，普通歌词接口使用字母数字混合的 songmid。
+  const songId = Number(musicInfo.songId)
+  if (Number.isSafeInteger(songId) && songId > 0) {
+    try {
+      const timed = await fetchQQWordLyric(status, songId)
+      if (timed) return timed
+    } catch (error) {
+      status.failed = true
+      logger.debug('[lyrics] QQ QRC unavailable', error)
+    }
+  }
+  const songmid = String(musicInfo.songmid)
   const params = new URLSearchParams({ songmid, g_tk: '5381', loginUin: '0', hostUin: '0', format: 'json', inCharset: 'utf8', outCharset: 'utf-8', platform: 'yqq' })
-  const response = await fetchWithTimeout(`https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg?${params}`, {
+  const response = await fetchWithTimeout(status, `https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg?${params}`, {
     headers: { Referer: 'https://y.qq.com/portal/player.html' },
   })
   if (!response) return null
   const payload = await response.json() as { code?: unknown; lyric?: unknown; trans?: unknown }
-  if (payload.code !== 0) return null
+  if (payload.code !== 0) {
+    status.failed = true
+    return null
+  }
   const lyric = decodeHtmlEntities(decodeBase64(payload.lyric))
   return lyric ? { lyric, tlyric: decodeHtmlEntities(decodeBase64(payload.trans)) || null } : null
 }
 
-async function fetchNeteaseLyric(songmid: string): Promise<NativeLyricResult | null> {
+async function fetchNeteaseLyric(status: LyricRequestStatus, songmid: string): Promise<NativeLyricResult | null> {
+  try {
+    const body = eapi('/api/song/lyric/v1', {
+      id: songmid, cp: false, tv: 0, lv: 0, rv: 0, kv: 0, yv: 0, ytv: 0, yrv: 0,
+    })
+    const response = await fetchWithTimeout(status, 'https://interface3.music.163.com/eapi/song/lyric/v1', {
+      method: 'POST', body: new URLSearchParams(body),
+      headers: { Origin: 'https://music.163.com', 'User-Agent': 'Mozilla/5.0' },
+    })
+    const data = await response?.json()
+    if (data?.code != null && data.code !== 200) status.failed = true
+    const timed = typeof data?.yrc?.lyric === 'string' ? parseTimedLyrics(data.yrc.lyric, 'yrc') : null
+    if (data?.yrc?.lyric && !timed) status.failed = true
+    const lyric = timed?.lyric || data?.lrc?.lyric
+    const translation = (timed && data?.ytlrc?.lyric) || data?.tlyric?.lyric
+    if (typeof lyric === 'string' && lyric.trim()) {
+      return { ...timed, lyric, tlyric: typeof translation === 'string' ? translation.trim() || null : null }
+    }
+  } catch (error) {
+    status.failed = true
+    logger.debug('[lyrics] NetEase YRC unavailable', error)
+  }
   const params = new URLSearchParams({ id: songmid, lv: '-1', tv: '-1', rv: '-1', kv: '-1' })
-  const response = await fetchWithTimeout(`https://music.163.com/api/song/lyric?${params}`, {
+  const response = await fetchWithTimeout(status, `https://music.163.com/api/song/lyric?${params}`, {
     headers: { Referer: 'https://music.163.com/', 'User-Agent': 'Mozilla/5.0' },
   })
   if (!response) return null
@@ -260,24 +417,41 @@ async function fetchNeteaseLyric(songmid: string): Promise<NativeLyricResult | n
   return lyric ? { lyric, tlyric: typeof payload.tlyric?.lyric === 'string' ? payload.tlyric.lyric.trim() || null : null } : null
 }
 
-async function fetchMiguLyric(musicInfo: MusicInfo): Promise<NativeLyricResult | null> {
+async function fetchMiguLyric(status: LyricRequestStatus, musicInfo: MusicInfo): Promise<NativeLyricResult | null> {
   const headers = {
     Referer: 'https://app.c.nf.migu.cn/',
     'User-Agent': 'Mozilla/5.0 (Linux; Android 5.1.1; Nexus 6 Build/LYZ28E) AppleWebKit/537.36 Chrome/59.0.3071.115 Mobile Safari/537.36',
     channel: '0146921',
   }
-  const lrcResponse = musicInfo.lrcUrl ? await fetchWithTimeout(musicInfo.lrcUrl, { headers }) : null
-  const mrcResponse = !lrcResponse && musicInfo.mrcUrl ? await fetchWithTimeout(musicInfo.mrcUrl, { headers }) : null
-  const rawLyric = lrcResponse ? await lrcResponse.text() : mrcResponse ? decryptMiguMrc(await mrcResponse.text()) : ''
-  const lyric = lrcResponse ? rawLyric.trim() : parseMiguMrc(rawLyric)
+  let timed: NativeLyricResult | null = null
+  if (musicInfo.mrcUrl) {
+    try {
+      const response = await fetchWithTimeout(status, musicInfo.mrcUrl, { headers })
+      if (response) timed = parseTimedLyrics(decryptMiguMrc(await response.text()), 'mrc')
+      if (!timed) status.failed = true
+    } catch (error) {
+      status.failed = true
+      logger.debug('[lyrics] Migu MRC unavailable', error)
+    }
+  }
+  const lrcResponse = !timed && musicInfo.lrcUrl ? await fetchWithTimeout(status, musicInfo.lrcUrl, { headers }) : null
+  const lyric = timed?.lyric || (lrcResponse && (await lrcResponse.text()).trim())
   if (!lyric) return null
 
-  const trcResponse = musicInfo.trcUrl ? await fetchWithTimeout(musicInfo.trcUrl, { headers }) : null
-  const tlyric = trcResponse ? (await trcResponse.text()).trim() || null : null
-  return { lyric, tlyric }
+  let tlyric: string | null = null
+  if (musicInfo.trcUrl) {
+    try {
+      const response = await fetchWithTimeout(status, musicInfo.trcUrl, { headers })
+      if (response) tlyric = (await response.text()).trim() || null
+    } catch (error) {
+      status.failed = true
+      logger.debug('[lyrics] Migu translation unavailable', error)
+    }
+  }
+  return { ...timed, lyric, tlyric }
 }
 
-async function fetchKugouLyric(musicInfo: MusicInfo): Promise<NativeLyricResult | null> {
+async function fetchKugouLyric(status: LyricRequestStatus, musicInfo: MusicInfo): Promise<NativeLyricResult | null> {
   if (!musicInfo.hash) return null
   const params = new URLSearchParams({
     ver: '1', man: 'yes', client: 'pc', keyword: musicInfo.name, hash: musicInfo.hash,
@@ -288,7 +462,7 @@ async function fetchKugouLyric(musicInfo: MusicInfo): Promise<NativeLyricResult 
     'KG-THash': 'expand_search_manager.cpp:852736169:451',
     'User-Agent': 'KuGou2012-9020-ExpandSearchManager',
   }
-  const searchResponse = await fetchWithTimeout(`https://lyrics.kugou.com/search?${params}`, { headers })
+  const searchResponse = await fetchWithTimeout(status, `https://lyrics.kugou.com/search?${params}`, { headers })
   if (!searchResponse) return null
   const searchPayload = await searchResponse.json() as { candidates?: unknown }
   const candidate = Array.isArray(searchPayload.candidates)
@@ -297,7 +471,26 @@ async function fetchKugouLyric(musicInfo: MusicInfo): Promise<NativeLyricResult 
   if (!candidate?.id || !candidate.accesskey) return null
 
   const downloadParams = new URLSearchParams({ ver: '1', client: 'pc', id: String(candidate.id), accesskey: String(candidate.accesskey), fmt: 'lrc', charset: 'utf8' })
-  const downloadResponse = await fetchWithTimeout(`https://lyrics.kugou.com/download?${downloadParams}`, { headers })
+  if (Number(candidate.krctype) === 1 && Number(candidate.contenttype) !== 1) {
+    try {
+      downloadParams.set('fmt', 'krc')
+      const response = await fetchWithTimeout(status, `https://lyrics.kugou.com/download?${downloadParams}`, { headers })
+      const payload = await response?.json()
+      if (payload?.fmt === 'krc' && typeof payload.content === 'string') {
+        const data = Buffer.from(payload.content, 'base64').subarray(4)
+        const key = Buffer.from('404761775e3274475136312dced26e69', 'hex')
+        for (let i = 0; i < data.length; i++) data[i] ^= key[i % key.length]
+        const timed = parseTimedLyrics((await inflateAsync(data, { maxOutputLength: 4_194_304 })).toString(), 'krc')
+        if (timed) return timed
+      }
+      status.failed = true
+    } catch (error) {
+      status.failed = true
+      logger.debug('[lyrics] Kugou KRC unavailable', error)
+    }
+    downloadParams.set('fmt', 'lrc')
+  }
+  const downloadResponse = await fetchWithTimeout(status, `https://lyrics.kugou.com/download?${downloadParams}`, { headers })
   if (!downloadResponse) return null
   const payload = await downloadResponse.json() as { fmt?: unknown; content?: unknown }
   if (payload.fmt !== 'lrc') return null
@@ -309,29 +502,30 @@ async function fetchKugouLyric(musicInfo: MusicInfo): Promise<NativeLyricResult 
  * 从歌曲所属平台精确取词。实现参考同级 lxserver：先走音源 ID / hash / 歌词 URL，
  * 不可用时才由调用方回退到自定义音源或第三方标题搜索。
  */
-export async function fetchNativeLyric(musicInfo: MusicInfo): Promise<NativeLyricResult | null> {
+export async function fetchNativeLyric(musicInfo: MusicInfo, status: LyricRequestStatus = { failed: false }): Promise<NativeLyricResult | null> {
   try {
     let result: NativeLyricResult | null = null
     switch (musicInfo.source) {
       case 'kw':
-        if (/^\d+$/.test(String(musicInfo.songmid))) result = await fetchKuwoLyric(String(musicInfo.songmid))
+        if (/^\d+$/.test(String(musicInfo.songmid))) result = await fetchKuwoLyric(status, String(musicInfo.songmid))
         break
       case 'tx':
-        result = await fetchQQMusicLyric(String(musicInfo.songmid))
+        result = await fetchQQMusicLyric(status, musicInfo)
         break
       case 'wy':
-        if (/^\d+$/.test(String(musicInfo.songmid))) result = await fetchNeteaseLyric(String(musicInfo.songmid))
+        if (/^\d+$/.test(String(musicInfo.songmid))) result = await fetchNeteaseLyric(status, String(musicInfo.songmid))
         break
       case 'mg':
-        result = await fetchMiguLyric(musicInfo)
+        result = await fetchMiguLyric(status, musicInfo)
         break
       case 'kg':
-        result = await fetchKugouLyric(musicInfo)
+        result = await fetchKugouLyric(status, musicInfo)
         break
     }
     if (result) logger.info('[lyrics] fetched precise source lyric', { source: musicInfo.source, songId: musicInfo.songmid, lineCount: result.lyric.split('\n').length })
     return result
   } catch (error) {
+    status.failed = true
     logger.debug('[lyrics] native lyric request failed', { source: musicInfo.source, songId: musicInfo.songmid, error })
     return null
   }

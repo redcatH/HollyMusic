@@ -63,6 +63,7 @@
     "music-metadata": "^11.16.1",
     "needle": "^3.5.0",
     "next": "16.4.6",
+    "qrc-decoder": "1.0.2",
     "qs": "^6.17.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",

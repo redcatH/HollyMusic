@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { encryptQrc } from 'qrc-decoder'
 import { deflateSync } from 'zlib'
-import { fetchNativeLyric, parseKuwoLyricsPayload } from './music-lyric'
+import { fetchNativeLyric, parseKuwoLyricsPayload, parseKuwoLrcx, parseTimedLyrics } from './music-lyric'
 import type { MusicInfo } from '@/lib/types/music'
 
 const baseMusicInfo: Omit<MusicInfo, 'source' | 'songmid'> = {
@@ -34,6 +35,37 @@ describe('parseKuwoLyricsPayload', () => {
 })
 
 describe('fetchNativeLyric', () => {
+  it('QQ 数字 ID 请求 QRC，分别解析加密正文与翻译', async () => {
+    const fetch = vi.fn().mockResolvedValue(Response.json({
+      code: 0, req: { code: 0, data: {
+        songID: 123,
+        lyric: encryptQrc('<Lyric_1 LyricContent="[1200,800]你(1200,300)好(1500,500)"/>'),
+        trans: encryptQrc('[1200,800]Hello'),
+      } },
+    }))
+    vi.stubGlobal('fetch', fetch)
+    await expect(fetchNativeLyric({ ...baseMusicInfo, source: 'tx', songmid: '001test', songId: '123' }))
+      .resolves.toEqual({
+        lyric: '[00:01.200]你好',
+        lxlyric: '[00:01.200]<0,300>你<300,500>好',
+        tlyric: '[00:01.200]Hello',
+      })
+    expect(JSON.parse(fetch.mock.calls[0][1].body).req.param.songID).toBe(123)
+    expect(fetch).toHaveBeenCalledOnce()
+  })
+
+  it('QQ 逐字数据损坏时仍按原 songmid 获取普通歌词', async () => {
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(Response.json({ code: 0, req: { code: 0, data: { songID: 123, lyric: '0123456789abcdef' } } }))
+      .mockResolvedValueOnce(Response.json({ code: 0, lyric: Buffer.from('[00:02]原词').toString('base64') }))
+    vi.stubGlobal('fetch', fetch)
+    const status = { failed: false }
+    await expect(fetchNativeLyric({ ...baseMusicInfo, source: 'tx', songmid: '001test', songId: 123 }, status))
+      .resolves.toEqual({ lyric: '[00:02]原词', tlyric: null })
+    expect(status.failed).toBe(true)
+    expect(fetch.mock.calls[1][0]).toContain('songmid=001test')
+  })
+
   it('解析 QQ 音乐 Base64 的原文与翻译，并保持 LRC 时间轴', async () => {
     const lyric = '[00:01.000]原文'
     const translation = '[00:01.000]翻译'
@@ -64,8 +96,8 @@ describe('fetchNativeLyric', () => {
     expect(fetch.mock.calls[0][0]).toBe('https://lyrics.example.test/exact.lrc')
   })
 
-  it('酷我旧歌词接口无结果时，使用加密歌曲 ID 接口并还原普通 LRC', async () => {
-    const plainLyric = '[00:01.000]<1,2>native lyric'
+  it('酷我 LRCX 还原字时间并保留普通 LRC', async () => {
+    const plainLyric = '[00:01.000]<300,-300>native lyric'
     const key = Buffer.from('yeelion')
     const encrypted = Buffer.from(plainLyric)
     for (let index = 0; index < encrypted.length; index++) encrypted[index] ^= key[index % key.length]
@@ -74,16 +106,16 @@ describe('fetchNativeLyric', () => {
       deflateSync(Buffer.from(encrypted.toString('base64'))),
     ])
     const fetch = vi.fn()
-      .mockResolvedValueOnce(new Response(JSON.stringify({ data: null })))
       .mockResolvedValueOnce(new Response(raw))
     vi.stubGlobal('fetch', fetch)
 
     await expect(fetchNativeLyric({ ...baseMusicInfo, source: 'kw', songmid: '306518865' })).resolves.toEqual({
       lyric: '[00:01.000]native lyric',
+      lxlyric: '[00:01.000]<0,300>native lyric',
       tlyric: null,
     })
-    expect(fetch).toHaveBeenCalledTimes(2)
-    expect(String(fetch.mock.calls[1][0])).toContain('newlyric.kuwo.cn/newlyric.lrc?')
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(String(fetch.mock.calls[0][0])).toContain('newlyric.kuwo.cn/newlyric.lrc?')
   })
 
   it('酷狗候选不匹配歌曲与歌手时不下载第一条搜索结果', async () => {
@@ -100,4 +132,47 @@ describe('fetchNativeLyric', () => {
     })).resolves.toBeNull()
     expect(fetch).toHaveBeenCalledTimes(1)
   })
+})
+
+it.each([
+  ['yrc', '(1100,300,0)你(1400,400,0)好'],
+  ['mrc', '你(1100,300)好(1400,400)'],
+  ['krc', '<100,300,0>你<400,400,0>好'],
+] as const)('统一 %s 字时间并去除普通歌词中的标记', (format, text) => {
+  expect(parseTimedLyrics(`[1000,800]${text}`, format)).toEqual({
+    lyric: '[00:01.000]你好',
+    tlyric: null,
+    lxlyric: '[00:01.000]<100,300>你<400,400>好',
+  })
+})
+
+it('网易云逐字接口失败后仍能获取普通歌词', async () => {
+  vi.stubGlobal('fetch', vi.fn()
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValueOnce(Response.json({ lrc: { lyric: '[00:01]原文' } })))
+  await expect(fetchNativeLyric({ ...baseMusicInfo, source: 'wy', songmid: '123' }))
+    .resolves.toEqual({ lyric: '[00:01]原文', tlyric: null })
+})
+
+it('酷我同时间戳的普通译文不覆盖逐词原文', () => {
+  expect(parseKuwoLrcx('[00:01.000]<0,300>Hello\n[00:01.000]你好')).toEqual({
+    lyric: '[00:01.000]Hello', tlyric: '[00:01.000]你好', lxlyric: '[00:01.000]<0,300>Hello',
+  })
+})
+
+it('酷我借用下一句时间的译文回到上一句，并按酷我系数解码原文', () => {
+  expect(parseKuwoLrcx('[kuwo:13]\n[offset:-100]\n[00:01]<300,-300>Hello\n[00:02.00]你好\n[00:02.000]<400,-400>World')).toEqual({
+    lyric: '[offset:-100]\n[00:01.000]Hello\n[00:02.000]World',
+    tlyric: '[offset:-100]\n[00:01.000]你好',
+    lxlyric: '[offset:-100]\n[00:01.000]<0,300>Hello\n[00:02.000]<0,400>World',
+  })
+})
+
+it('原生逐词接口临时失败后仍返回普通歌词，并标记本次探测失败', async () => {
+  const probe = { failed: false }
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockResolvedValueOnce(Response.json({ lrc: { lyric: '[00:01]A' } })))
+  const result = await fetchNativeLyric({ ...baseMusicInfo, source: 'wy', songmid: '123' }, probe)
+  expect(result?.lyric).toBe('[00:01]A')
+  expect(probe.failed).toBe(true)
 })

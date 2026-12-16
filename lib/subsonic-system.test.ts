@@ -12,7 +12,7 @@ vi.mock('./generated/prisma', () => ({
 vi.mock('./db', () => ({ resolveMusicInfoById }))
 vi.mock('./services/history-service', () => ({ reportPlay }))
 
-const { handleGetLicense, handleScrobble } = await import('./subsonic-system')
+const { handleGetLicense, handleScrobble, handleGetOpenSubsonicExtensions } = await import('./subsonic-system')
 
 describe('handleGetLicense', () => {
   it('向传统 Subsonic 客户端声明无需商业许可证', async () => {
@@ -62,4 +62,12 @@ describe('handleScrobble', () => {
     expect(reportPlay).not.toHaveBeenCalled()
     expect(await response.text()).toContain('status="ok"')
   })
+})
+
+it('客户端可通过扩展列表发现 songLyrics v2', async () => {
+  const response = await handleGetOpenSubsonicExtensions(
+    new NextRequest('http://localhost/rest/getOpenSubsonicExtensions.view?f=json'), {} as never,
+  )
+  expect((await response.json())['subsonic-response'].openSubsonicExtensions)
+    .toContainEqual({ name: 'songLyrics', versions: [1, 2] })
 })

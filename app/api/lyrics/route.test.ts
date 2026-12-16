@@ -45,6 +45,7 @@ vi.mock('@/lib/services/lyrics', () => ({
   fetchLyricForMusic: vi.fn(async () => ({
     lyric: '[00:00.00]杀死那个石家庄人',
     tlyric: null,
+    lxlyric: '[00:00.00]<0,300>杀死那个石家庄人',
   })),
 }))
 
@@ -78,6 +79,7 @@ describe('GET /api/lyrics', () => {
     expect(res.status).toBe(200)
     const json = await res.json()
     expect(json.success).toBe(true)
+    expect(json.data.lxlyric).toContain('<0,300>')
     expect(json.data.hasLyric).toBe(true)
     expect(json.data.lyric).toContain('石家庄人')
   })

@@ -44,6 +44,20 @@
 - `getPlaylists`、`getPlaylist`、`createPlaylist`、`updatePlaylist`、`deletePlaylist`：歌单及歌单曲目管理
 - `getAlbumList2`、`getAlbum`、`getLyricsBySongId`、`getOpenSubsonicExtensions`：专辑、结构化歌词与 OpenSubsonic 客户端兼容
 
+### 歌词来源与缓存
+
+Web 的 `GET /api/lyrics?id=<歌曲ID>`、Subsonic 的 `getLyrics` 和 `getLyricsBySongId` 共用取词服务。服务端先读本地缓存，再查歌曲所属平台的原生接口，最后按配置顺序尝试自定义音源。平台内部优先逐词接口，允许回退普通接口。任一来源返回有效歌词即停止，原文、翻译和逐词时间始终来自同一份结果。所有精确来源均失败后才按标题搜索。
+
+已有普通歌词会立即返回。后台按相同顺序尝试升级，跳过标题搜索。只有找到有效逐词歌词才整份替换，旧翻译不会沿用。确认只有普通歌词时，24 小时后可重试。临时失败时，5 分钟后可重试，包括逐词接口出错后普通接口成功的情况。重试由后续请求触发，服务重启后可能提前重试。
+
+### OpenSubsonic 逐词歌词
+
+`getOpenSubsonicExtensions.view?f=json` 声明支持 [songLyrics v1 和 v2](https://opensubsonic.github.io/docs/extensions/songlyrics/)。客户端通过 GET 请求 `/rest/getLyricsBySongId.view?id=<歌曲ID>&enhanced=true&f=json` 获取增强歌词，认证参数与其他歌曲请求相同。
+
+- 主轨 `kind=main` 保留 `line`。有逐词时间的行还会返回 `cueLine`，其 `index` 对应从 0 开始的行号。每个 `cue` 的起止时间为歌曲内的绝对毫秒，`byteStart` 和 `byteEnd` 是该行文本的 UTF-8 字节位置，包含首尾字节。全局 `offset` 只应用一次。
+- 翻译单独返回为 `kind=translation`。缺少有效逐词时间的行使用普通行时间，纯文本歌词保留 `synced=false`。
+- 省略 `enhanced` 或设为 `false` 时保留原文和可用的翻译轨，不附加 `kind` 和 `cueLine`。传统 `getLyrics` 仍返回普通歌词。客户端需要实现 v2 渲染才能显示逐词高亮。
+
 ### 平台收藏歌单
 
 网页收藏的 QQ、网易云、酷我、酷狗、咪咕歌单会出现在同一账号的 `getPlaylists` 中，名称带平台标识。列表使用收藏时的快照；打开 `getPlaylist` 时复用发现音乐的详情缓存（10 分钟），读取原平台内容，并沿用现有歌曲播放、封面、歌词和喜爱状态。

@@ -1309,6 +1309,9 @@
               }
             ]
           },
+          "lxlyric": {
+            "type": "string"
+          },
           "hasLyric": {
             "type": "boolean"
           }

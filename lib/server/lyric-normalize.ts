@@ -7,6 +7,9 @@
  * 本模块仅在服务端音源适配层使用，避免将解析逻辑打入客户端 bundle。
  */
 
+import { parseLyricTrack } from '@/lib/utils/lrc'
+import { decodeLyricEntities } from './lyric-decode'
+
 type StructuredLyricLine = {
   start?: unknown
   time?: unknown
@@ -86,4 +89,36 @@ export function normalizeStructuredLyricText(text: string): string {
   } catch {
     return stripPlainTextMarker(trimmed)
   }
+}
+
+export interface LyricResult {
+  lyric: string
+  tlyric: string | null
+  lxlyric?: string
+}
+
+export function normalizeLyricPayload(value: unknown): string {
+  return typeof value === 'string' ? normalizeStructuredLyricText(decodeLyricEntities(value.trim())).trim() : ''
+}
+
+/** LX 可只返回 lxlyric，也可将字标记直接嵌入 lyric。普通客户端始终收到干净的正文。 */
+export function normalizeLyricResult(result: unknown): LyricResult | null {
+  if (!result) return null
+  const fields: Record<string, unknown> = typeof result === 'object' ? result as Record<string, unknown> : { lyric: result }
+  const raw = normalizeLyricPayload(fields.lyric)
+  const lx = normalizeLyricPayload(fields.lxlyric)
+  const markers = /<\d+,\d+(?:,\d+)?>/g
+  const lyric = (raw || lx).replace(markers, '').trim()
+  if (!lyric) return null
+  const lxlyric = [lx, raw].find(value => value && value !== lyric &&
+    parseLyricTrack(lyric, value).lines.some(line => line.words?.length))
+  return {
+    lyric, tlyric: normalizeLyricPayload(fields.tlyric).replace(markers, '').trim() || null,
+    ...(lxlyric && { lxlyric }),
+  }
+}
+
+/** 即使后续普通接口成功，也要记住先前的临时故障，以便提前重试。 */
+export interface LyricRequestStatus {
+  failed: boolean
 }
