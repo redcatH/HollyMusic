@@ -1,6 +1,6 @@
 {
   "name": "holly-music-frontend",
-  "version": "0.35.0",
+  "version": "0.36.0-preview.1",
   "private": true,
   "type": "module",
   "scripts": {
