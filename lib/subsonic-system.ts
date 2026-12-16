@@ -23,16 +23,14 @@ export function handleGetLicense(request: NextRequest): Response {
  */
 export async function handleGetOpenSubsonicExtensions(request: NextRequest, authRes: AuthResult): Promise<Response> {
   try {
-    // OpenSubsonic 规范格式：单个 openSubsonicExtensions 容器 + extension 子元素，
-    // versions 为该扩展支持的版本号列表。可按需改为从配置读取或根据功能开关动态构建
+    // 只声明实际实现的扩展。当前 /rest 路由仅接受 GET。
+    const extensions = [{ name: 'songLyrics', versions: [1, 2] }]
+    const json = ['json', 'jsonp'].includes(request.nextUrl.searchParams.get('f')?.toLowerCase() ?? '')
     return respond(request, {
-      openSubsonicExtensions: {
-        extension: [
-          { name: 'songLyrics', versions: '1 2' },
-          { name: 'formPost', versions: '1 2' },
-        ],
+      openSubsonicExtensions: json ? extensions : {
+        extension: extensions.map(({ name, versions }) => ({ name, versions: versions.join(' ') })),
       },
-    })
+    }, { rootAttrs: { openSubsonic: true } })
   } catch (err) {
     logger.error('[getOpenSubsonicExtensions] Error:', err)
     return subsonicError(request, 0, 'Internal server error')

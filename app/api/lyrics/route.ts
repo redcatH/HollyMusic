@@ -32,6 +32,7 @@ export async function GET(request: NextRequest) {
       songId: id,
       lyric: lyric?.lyric ?? null,
       tlyric: lyric?.tlyric ?? null,
+      ...(lyric?.lxlyric && { lxlyric: lyric.lxlyric }),
       hasLyric: !!lyric?.lyric,
     })
   } catch (err) {

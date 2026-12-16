@@ -68,6 +68,8 @@ export interface LyricsData {
   songId: string
   lyric: string | null
   tlyric: string | null
+  /** LX 逐字歌词，字起点相对行首，单位毫秒 */
+  lxlyric?: string
   hasLyric: boolean
 }
 

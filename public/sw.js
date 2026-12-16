@@ -217,7 +217,7 @@ function validSession(data, url) {
   return PROTOCOL.isSession(data, url)
 }
 
-// 每个页面/播放源只持有一次不带 Range 的完整下载，所有 Audio Range 从这里读取。
+// 每个页面/播放源只持有一次从第 0 字节开始的完整下载，所有 Audio Range 从这里读取。
 const audioCaptures = new Map()
 self.addEventListener('message', event => {
   const data = event.data
@@ -325,13 +325,15 @@ function resetAudioStall(entry) {
 function startAudioDownload(request, entry) {
   entry.request = request
   const headers = new Headers(request.headers)
-  headers.delete('range')
+  // Next.js 可能移除 Content-Length，完整 Range 仍能从 Content-Range 获得总大小。
+  headers.set('range', 'bytes=0-')
   headers.delete('if-range')
   resetAudioStall(entry)
   // 使用独立 signal，Audio 的探测结束、拖拽或取消某个 Range 都不取消完整下载。
-  entry.headersReady = fetch(new Request(request, { headers, signal: entry.controller.signal, cache: 'no-store' })).then(response => {
-    const size = Number(response.headers.get('content-length'))
+  entry.headersReady = fetch(new Request(request, { headers, mode: 'same-origin', signal: entry.controller.signal, cache: 'no-store' })).then(response => {
+    const length = response.headers.get('content-length')
     const range = response.headers.get('content-range')?.match(/^bytes 0-(\d+)\/(\d+)$/)
+    const size = Number(length ?? (response.status === 206 ? range?.[2] : null))
     const full = response.status === 200 || (response.status === 206 && range
       && Number(range[1]) + 1 === size && Number(range[2]) === size)
     const type = response.headers.get('content-type') || ''
@@ -547,7 +549,11 @@ async function serveAudio(request, entry) {
   if (entry.bypass) {
     const response = entry.fallback
     entry.fallback = null
-    return response || fetch(request)
+    // 完整下载不能替代探测或中途跳转的局部响应。无法共享时保留原始 Range。
+    const range = request.headers.get('range')
+    if (response && (range === 'bytes=0-' || (!range && response.status !== 206))) return response
+    if (response?.body) void response.body.cancel().catch(() => {})
+    return fetch(request)
   }
   if (entry.error) return new Response(null, { status: 502 })
   if (entry.persisted) return restoreAudio(request, entry.clientId, new URL(entry.url))

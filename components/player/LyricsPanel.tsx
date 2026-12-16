@@ -12,6 +12,7 @@ import { SourceBadge } from '@/components/shared/SourceBadge'
 import { QUALITY_LABEL } from '@/lib/quality-options'
 import { buildSongShareUrl, shareContent } from '@/lib/share'
 import { ChevronDown, Heart, ListMusic, Share2 } from 'lucide-react'
+import { TimedLyricLine } from './TimedLyricLine'
 import { SeekBar } from './SeekBar'
 import { TransportButtons } from './TransportButtons'
 import { PlayerButton } from './PlayerButton'
@@ -126,7 +127,9 @@ export function LyricsPanel({ audio, onOpenEqualizer }: LyricsPanelProps) {
                         : 'text-muted-foreground hover:text-foreground'
                     }`}
                   >
-                    {line.text}
+                    {i === activeIndex && line.words
+                      ? <TimedLyricLine words={line.words} time={currentTime} />
+                      : line.text}
                   </div>
                 )
               })}

@@ -10,8 +10,7 @@ import crypto from 'crypto'
 import type { MusicInfo, QualityType, HealthStatus, SourceInfo } from './types/music'
 import { ConfigValidator } from './config-validator'
 import { logger } from './logger'
-import { decodeLyricEntities } from './server/lyric-decode'
-import { normalizeStructuredLyricText } from './server/lyric-normalize'
+import { normalizeLyricResult, type LyricRequestStatus, type LyricResult } from './server/lyric-normalize'
 import { QUALITY_ORDER } from './quality-options'
 import { enrichAudioDetails } from './server/platform-audio-details'
 import { describePlaybackError, PlaybackError } from './server/playback-diagnostics'
@@ -73,36 +72,12 @@ function getFileHash(filePath: string): string | null {
   }
 }
 
-/**
- * 从音源返回值中提取歌词。
- * 兼容两种返回：
- *  - 字符串（直接作 lyric）
- *  - 对象 { lyric, tlyric, rlyric, lxlyric }（LX 音源标准结构）
- */
-function extractLyric(result: unknown): { lyric: string; tlyric: string | null } | null {
-  if (!result) return null
-  if (typeof result === 'string') {
-    // 部分音源返回 HTML 实体编码歌词（&#x660E; 等），归一化时统一解码
-    const s = normalizeStructuredLyricText(decodeLyricEntities(result.trim()))
-    return s ? { lyric: s, tlyric: null } : null
-  }
-  if (typeof result === 'object') {
-    const obj = result as Record<string, unknown>
-    const lyric = obj.lyric != null ? normalizeStructuredLyricText(decodeLyricEntities(String(obj.lyric).trim())) : ''
-    if (!lyric) return null
-    const tlyricRaw = obj.tlyric != null ? normalizeStructuredLyricText(decodeLyricEntities(String(obj.tlyric).trim())) : ''
-    return { lyric, tlyric: tlyricRaw || null }
-  }
-  return null
-}
-
 class MusicSourceManager {
   private instances: SimulatorInstance[] = []
   private initialized: boolean = false
   private configPath: string = ''
   private configHash: string | null = null
   // 简单内存缓存，降低重复请求频率
-  private lyricCache: Map<string, { value: { lyric: string; tlyric: string | null }; expires: number }> = new Map()
   private picCache: Map<string, { value: Buffer | string; expires: number }> = new Map()
   private defaultCacheTtl = 60 * 60 * 1000 // 1 hour
   /** 单次 getMusicUrl 调用超时（仿照 getLyric 已有的 Promise.race 超时模式） */
@@ -385,26 +360,17 @@ class MusicSourceManager {
    * 从已加载的音源按优先级尝试获取歌词
    * 返回 { lyric, tlyric } 或 null。兼容音源返回的字符串或 {lyric, tlyric, ...} 对象。
    */
-  async getLyric(musicInfo: MusicInfo, timeoutMs = 5000): Promise<{ lyric: string; tlyric: string | null } | null> {
+  async getLyric(musicInfo: MusicInfo, timeoutMs = 5000, status: LyricRequestStatus = { failed: false }): Promise<LyricResult | null> {
     try {
-      if (this.initialized && this.checkConfigChanged()) {
-        this.resetInstances()
-      }
+      if (this.initialized && this.checkConfigChanged()) this.resetInstances()
       if (!this.initialized) await this.initialize()
-
-      const key = `lyric:${musicInfo.songmid || musicInfo.name}`
-      const now = Date.now()
-      const cached = this.lyricCache.get(key)
-      if (cached && cached.expires > now) return cached.value
-
-      const available = this.instances.filter(i => i.initialized)
-      if (available.length === 0) return null
 
       // 音源脚本的歌词方法签名统一为 (source, musicInfo)（见 music-core/index.js getLyric）
       const candidateNames = ['getLyric', 'getLyricInfo', 'lyrics', 'lyric']
       type AnyFunction = (...args: unknown[]) => unknown
 
-      for (const instance of available) {
+      for (const instance of this.instances) {
+        if (!instance.initialized) continue
         if (!this.isAllowedByPt(instance, musicInfo.source)) continue
         if (!instance.sourceInfo?.sources[musicInfo.source]) continue
 
@@ -414,18 +380,14 @@ class MusicSourceManager {
           if (typeof fn !== 'function') continue
 
           try {
-            const result = await Promise.race([
+            const result = await this.withTimeout(
               Promise.resolve(fn.call(instance.simulator, musicInfo.source, musicInfo)),
-              new Promise((_res, rej) => setTimeout(() => rej(new Error('timeout')), timeoutMs))
-            ]) as unknown
-
-            const extracted = extractLyric(result)
-            if (extracted) {
-              this.lyricCache.set(key, { value: extracted, expires: Date.now() + this.defaultCacheTtl })
-              logger.info(`getLyric: 从 ${instance.config.name}.${fnName} 获取到歌词，len=${extracted.lyric.length}`)
-              return extracted
-            }
+              timeoutMs, '歌词请求超时',
+            )
+            const lyric = normalizeLyricResult(result)
+            if (lyric) return lyric
           } catch (err) {
+            status.failed = true
             logger.debug(`getLyric: ${instance.config.name}.${fnName} 调用失败:`, err instanceof Error ? err.message : err)
           }
         }
@@ -433,6 +395,7 @@ class MusicSourceManager {
 
       return null
     } catch (err) {
+      status.failed = true
       logger.warn('getLyric error:', err)
       return null
     }

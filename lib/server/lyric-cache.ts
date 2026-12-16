@@ -14,6 +14,11 @@ export function getTranslationLyricSidecarPath(audioFilePath: string): string {
   return path.join(parsed.dir, `${parsed.name}.tlyric.lrc`)
 }
 
+export function getWordLyricSidecarPath(audioFilePath: string): string {
+  const parsed = path.parse(audioFilePath)
+  return path.join(parsed.dir, `${parsed.name}.lxlyric.lrc`)
+}
+
 /** 供孤儿扫描跳过仍由音频缓存记录关联的歌词边车文件。 */
 export function isLyricSidecarPath(filePath: string): boolean {
   return filePath.endsWith('.lrc')

@@ -9,7 +9,7 @@ import { logger } from './logger'
 import { fetchLyricForMusic } from './services/lyrics'
 import { getPlaylistCoverForUser } from './services/playlist-service'
 import { getSubsonicFavoritePlaylist, isFavoritePlaylistId, loadFavoritePlaylistDetail } from './subsonic-playlist-favorites'
-import type { MusicInfo } from './types/music'
+import { parseLrcTrack as parseLrc, parseLyricTrack, type ParsedLyric as ParsedLrc } from './utils/lrc'
 import { fetchCatalogCover, hasCatalogCover } from './services/cover'
 
 // 原生封面获取模块（参考 lx-music 各源 pic 实现），替代黑盒脚本与第三方聚合 API
@@ -227,14 +227,6 @@ async function fetchImageFromUrl(imageUrl: string): Promise<Response | null> {
   }
 }
 
-/**
- * 统一歌词入口。复用歌词服务，确保 Subsonic 与 Web 共用同一份
- * 原生精确歌词、磁盘 .lrc 缓存和回退策略。
- */
-async function fetchLyric(musicInfo: MusicInfo): Promise<{ lyric: string; tlyric: string | null } | null> {
-  return fetchLyricForMusic(musicInfo)
-}
-
 // 异步版本 - 供路由中调用
 export async function handleGetLyricsAsync(request: NextRequest, authRes: AuthResult): Promise<Response> {
   try {
@@ -257,7 +249,7 @@ export async function handleGetLyricsAsync(request: NextRequest, authRes: AuthRe
       })
     }
 
-    const lyric = await fetchLyric(musicInfo)
+    const lyric = await fetchLyricForMusic(musicInfo)
     const payload: SubsonicPayload = lyric
       ? {
           lyrics: {
@@ -269,7 +261,7 @@ export async function handleGetLyricsAsync(request: NextRequest, authRes: AuthRe
       : { lyrics: {} }
 
     return respond(request, payload, {
-      headers: { 'Cache-Control': lyric ? 'public, max-age=86400' : 'public, max-age=3600' },
+      headers: { 'Cache-Control': !lyric ? 'public, max-age=3600' : lyric.lxlyric ? 'public, max-age=86400' : 'no-cache' },
     })
   } catch (err) {
     logger.error('[getLyrics] Error:', err)
@@ -314,6 +306,25 @@ function buildStructuredLyrics(
   }
 }
 
+/** v2 的 index 指向原始 line 数组，offset 由客户端统一应用，不重复加到字时间。 */
+function buildCueLines(parsed: ParsedLrc): SubsonicPayload[] {
+  const cueLines: SubsonicPayload[] = []
+  parsed.lines.forEach(({ time, text, words }, index) => {
+    if (!words?.length) return
+    // byteEnd 是包含末字节的 UTF-8 偏移，不能用 JS 字符串长度。
+    let cursor = 0
+    const cue = words.map(word => {
+      const start = time + word.offsetMs
+      const byteStart = cursor
+      cursor += Buffer.byteLength(word.text, 'utf8')
+      return { start, end: start + word.durationMs, byteStart, byteEnd: cursor - 1, [TEXT_KEY]: word.text }
+    })
+    const end = cue.reduce((max, item) => Math.max(max, item.end), time)
+    cueLines.push({ index, start: cue[0].start, end, value: text, cue })
+  })
+  return cueLines
+}
+
 /** 构造一个空 lyricsList 的 subsonic 响应（查不到歌曲或歌词时用，不崩客户端） */
 function emptyLyricsListResponse(request: NextRequest, cacheMaxAge = 3600): Response {
   return respond(request, { lyricsList: {} }, {
@@ -339,27 +350,34 @@ export async function handleGetLyricsBySongIdAsync(request: NextRequest, authRes
     const musicInfo = await dbAPI.resolveMusicInfoById(id)
     if (!musicInfo) return emptyLyricsListResponse(request)
 
-    const lyric = await fetchLyric(musicInfo)
+    const enhanced = ['true', '1'].includes(url.searchParams.get('enhanced')?.toLowerCase() ?? '')
+    const lyric = await fetchLyricForMusic(musicInfo)
     if (!lyric || !lyric.lyric) return emptyLyricsListResponse(request)
 
     const artist = musicInfo.singer || ''
     const title = musicInfo.name || ''
     const album = musicInfo.albumName || ''
 
-    const parsed = parseLrc(lyric.lyric)
-    const main = buildStructuredLyrics(lyric.lyric, parsed, 'zh', artist, title, album)
-
-    // 翻译歌词作为第二语言（tlyric 语种不确定，暂标 en）
-    let trans: SubsonicPayload | null = null
-    if (lyric.tlyric && lyric.tlyric.trim()) {
-      trans = buildStructuredLyrics(lyric.tlyric, parseLrc(lyric.tlyric), 'en', artist, title, album)
+    const parsed = parseLyricTrack(lyric.lyric, enhanced ? lyric.lxlyric : undefined)
+    const main = buildStructuredLyrics(lyric.lyric, parsed, enhanced ? 'und' : 'zh', artist, title, album)
+    const structured: SubsonicPayload[] = []
+    if (main) {
+      if (enhanced) {
+        main.kind = 'main'
+        const cueLines = buildCueLines(parsed)
+        if (cueLines.length) main.cueLine = cueLines
+      }
+      structured.push(main)
     }
-
-    const structured = [main, trans].filter((v): v is SubsonicPayload => !!v)
+    if (lyric.tlyric?.trim()) {
+      const trans = buildStructuredLyrics(lyric.tlyric, parseLrc(lyric.tlyric), enhanced ? 'und' : 'en', artist, title, album)
+      if (trans) structured.push(enhanced ? { ...trans, kind: 'translation' } : trans)
+    }
     if (structured.length === 0) return emptyLyricsListResponse(request)
 
     return respond(request, { lyricsList: { structuredLyrics: structured } }, {
-      headers: { 'Cache-Control': 'public, max-age=86400' },
+      rootAttrs: { openSubsonic: true },
+      headers: { 'Cache-Control': lyric.lxlyric ? 'public, max-age=86400' : 'no-cache' },
     })
   } catch (err) {
     logger.error('[getLyricsBySongId] Error:', err)
@@ -458,57 +476,4 @@ export async function handleGetAlbumAsync(request: NextRequest, authRes: AuthRes
     logger.error('[getAlbum] Error:', err)
     return subsonicError(request, 0, 'Internal server error')
   }
-}
-
-/**
- * LRC 解析结果
- */
-interface LrcLine { time: number; text: string }
-interface ParsedLrc { offset: number; lines: LrcLine[] }
-
-// 匹配单个时间标签：[mm:ss] / [mm:ss.xx] / [mm:ss.xxx] / [h:mm:ss.xxx]
-const LRC_TIME_TAG = /\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]/g
-// 全局 offset 标签：[offset:毫秒]（正数表示歌词提前）
-const LRC_OFFSET_TAG = /\[offset:\s*(-?\d+)\]/i
-
-/**
- * 将 LRC 文本解析为带时间戳的行数组（借鉴 lx-music line-player.js）。
- * - 支持一行多时间标签（如 [01:02.03][01:05.00]同一句）
- * - 解析全局 [offset:] 偏移（毫秒）
- * - 忽略 [ti:]/[ar:]/[al:]/[by:] 等 ID 标签
- * - 兼容 [mm:ss] / [mm:ss.ms] / [mm:ss.mmm]，小数部分补零到 3 位毫秒
- * - 结果按 time 升序
- */
-function parseLrc(lrcText: string): ParsedLrc {
-  const result: ParsedLrc = { offset: 0, lines: [] }
-  if (!lrcText) return result
-
-  const offsetMatch = LRC_OFFSET_TAG.exec(lrcText)
-  if (offsetMatch) result.offset = parseInt(offsetMatch[1], 10) || 0
-
-  const tagStrip = /\[\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?\]/g
-
-  for (const raw of lrcText.split(/\r\n|\r|\n/)) {
-    const line = raw.trim()
-    if (!line) continue
-
-    LRC_TIME_TAG.lastIndex = 0
-    const times: number[] = []
-    let m: RegExpExecArray | null
-    while ((m = LRC_TIME_TAG.exec(line)) !== null) {
-      const min = parseInt(m[1], 10) || 0
-      const sec = parseInt(m[2], 10) || 0
-      const frac = m[3] ? parseInt(m[3].padEnd(3, '0'), 10) || 0 : 0
-      times.push(min * 60000 + sec * 1000 + frac)
-    }
-    if (times.length === 0) continue
-
-    const text = line.replace(tagStrip, '').trim()
-    if (!text) continue
-
-    for (const time of times) result.lines.push({ time, text })
-  }
-
-  result.lines.sort((a, b) => a.time - b.time)
-  return result
 }

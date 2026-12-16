@@ -1,30 +1,23 @@
 
 import { useEffect, useMemo, useState } from 'react'
-import { getLyrics } from '@/lib/api/lyrics'
-import { parseLrc, parsePlainText, findActiveLineIndex, type LrcLine } from '@/lib/utils/lrc'
+import { getLyrics, type LyricsData } from '@/lib/api/lyrics'
+import { parseLrc, parseLyrics, findActiveLineIndex, type LrcLine } from '@/lib/utils/lrc'
 
 export function useLyrics(uid: string | undefined, currentTime: number) {
-  const [raw, setRaw] = useState<{ lyric: string | null; tlyric: string | null } | null>(null)
-  const [loading, setLoading] = useState(false)
+  const [result, setResult] = useState<{ uid: string; data: LyricsData | null } | null>(null)
+  const raw = result?.uid === uid ? result?.data : null
+  const loading = !!uid && result?.uid !== uid
 
   useEffect(() => {
-    if (!uid) {
-      setRaw(null)
-      return
-    }
-    setLoading(true)
+    if (!uid) return
+    let cancelled = false
     getLyrics(uid)
-      .then(d => setRaw({ lyric: d.lyric, tlyric: d.tlyric }))
-      .catch(() => setRaw(null))
-      .finally(() => setLoading(false))
+      .catch(() => null)
+      .then(data => { if (!cancelled) setResult({ uid, data }) })
+    return () => { cancelled = true }
   }, [uid])
 
-  const lines = useMemo<LrcLine[]>(() => {
-    const timed = parseLrc(raw?.lyric)
-    if (timed.length > 0) return timed
-    // 回退：无时间轴纯文本歌词（tx/kw/mg 常见），按行展示、不参与高亮/跳转
-    return parsePlainText(raw?.lyric)
-  }, [raw?.lyric])
+  const lines = useMemo(() => parseLyrics(raw?.lyric, raw?.lxlyric), [raw])
   const translated = useMemo<LrcLine[]>(() => parseLrc(raw?.tlyric), [raw?.tlyric])
   const activeIndex = useMemo(
     () => findActiveLineIndex(lines, currentTime),

@@ -37,6 +37,7 @@ import { describePlaybackError, PlaybackError } from '@/lib/server/playback-diag
 import {
   getLyricSidecarPath,
   getTranslationLyricSidecarPath,
+  getWordLyricSidecarPath,
   isLyricSidecarPath,
 } from '@/lib/server/lyric-cache'
 
@@ -748,6 +749,7 @@ async function removeAudioCacheFiles(audioFilePath: string): Promise<void> {
   await Promise.all([
     fsp.unlink(audioFilePath).catch(() => {}),
     fsp.unlink(getLyricSidecarPath(audioFilePath)).catch(() => {}),
+    fsp.unlink(getWordLyricSidecarPath(audioFilePath)).catch(() => {}),
     fsp.unlink(getTranslationLyricSidecarPath(audioFilePath)).catch(() => {}),
   ])
 }
