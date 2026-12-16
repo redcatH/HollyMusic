@@ -13,8 +13,7 @@ import { parseLrcTrack as parseLrc, parseLyricTrack, type ParsedLyric as ParsedL
 import { fetchCatalogCover, hasCatalogCover } from './services/cover'
 
 // 原生封面获取模块（参考 lx-music 各源 pic 实现），替代黑盒脚本与第三方聚合 API
-// eslint-disable-next-line @typescript-eslint/no-require-imports
-const { getPic: getPicNative } = require('./music-core/music-pic')
+import { getPic as getPicNative } from './music-core/dist/music-pic'
 
 export async function handleCoverArtAsync(request: NextRequest, authRes: AuthResult): Promise<Response> {
   try {

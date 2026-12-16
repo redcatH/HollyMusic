@@ -8,6 +8,9 @@ import path from 'path'
 import fs from 'fs'
 import crypto from 'crypto'
 import type { MusicInfo, QualityType, HealthStatus, SourceInfo } from './types/music'
+import { getSourceRunner } from './music-core/dist/runner-client'
+import type { SourceSlot } from './music-core/dist/protocol'
+import { blockedNetworkReason } from './music-core/dist/sandbox'
 import { ConfigValidator } from './config-validator'
 import { logger } from './logger'
 import { normalizeLyricResult, type LyricRequestStatus, type LyricResult } from './server/lyric-normalize'
@@ -21,28 +24,12 @@ export interface ResolvedMusicUrl {
   script: string
 }
 
-// 音源执行托管在独立子进程（vm 沙箱之上叠加进程隔离，见 lib/music-core/runner-client.js）
-// SOURCE_RUNNER_MODE=inline 可回退主进程直连（等价 P0 行为）
-// eslint-disable-next-line @typescript-eslint/no-require-imports
-const { getSourceRunner } = require('./music-core/runner-client')
-// eslint-disable-next-line @typescript-eslint/no-require-imports
-const { blockedNetworkReason } = require('./music-core/sandbox')
-
 /**
  * 校验音源返回的 URL 必须是公网 http(s) 地址。
  * 恶意脚本可返回内网 URL 借服务端回源请求（SSRF），此处统一拒绝。
  */
 function isTrustworthyUrl(url: string): boolean {
   return blockedNetworkReason(url) === null
-}
-
-/** 音源 slot 代理（子进程或 inline 直连），使用面与 LXEnvironmentSimulator 对齐 */
-interface SourceSlot {
-  loadScript(scriptPath: string): Promise<SourceInfo>
-  getMusicUrl(source: string, musicInfo: MusicInfo, quality?: string): Promise<string>
-  getLyric(source: string, musicInfo: MusicInfo): Promise<unknown>
-  getPic(...args: unknown[]): Promise<unknown>
-  dispose?(): Promise<void> | void
 }
 
 interface SimulatorInstance {
@@ -365,7 +352,7 @@ class MusicSourceManager {
       if (this.initialized && this.checkConfigChanged()) this.resetInstances()
       if (!this.initialized) await this.initialize()
 
-      // 音源脚本的歌词方法签名统一为 (source, musicInfo)（见 music-core/index.js getLyric）
+      // 音源脚本的歌词方法签名统一为 (source, musicInfo)（见 music-core/dist/index.js getLyric）
       const candidateNames = ['getLyric', 'getLyricInfo', 'lyrics', 'lyric']
       type AnyFunction = (...args: unknown[]) => unknown
 

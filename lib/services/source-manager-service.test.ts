@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createRequire } from 'node:module'
 import type { MusicSourcesConfig } from '@/lib/types/music'
 import { createHash } from 'node:crypto'
 import path from 'node:path'
@@ -12,8 +11,10 @@ const mocks = vi.hoisted(() => ({
   unlink: vi.fn(),
   mkdir: vi.fn(),
   reload: vi.fn(),
+  validateScript: vi.fn(),
 }))
 
+vi.mock('../music-core/dist/runner-client', () => ({ getSourceRunner: () => ({ validateScript: mocks.validateScript }) }))
 vi.mock('fs/promises', () => ({ default: mocks }))
 vi.mock('@/lib/music-source-manager', () => ({ musicSourceManager: { reload: mocks.reload } }))
 vi.mock('@/lib/server/source-script-file', () => ({
@@ -216,11 +217,8 @@ describe('音源配置批量保存', () => {
     const config = readStoredConfig()
     config.sources[0].subscription = { url: 'https://example.com/source.js', updatedAt: '2026-01-01' }
     mocks.files.set(configPath, JSON.stringify(config))
-    // CommonJS 音源运行器通过 require 加载；替换入口，避免执行脚本或启动子进程。
-    const runnerModule = createRequire(import.meta.url)('../music-core/runner-client.js')
-    vi.spyOn(runnerModule, 'getSourceRunner').mockReturnValue({
-      mode: 'process',
-      validateScript: vi.fn(async () => ({ ok: true, sourceInfo: { sources: { kw: {}, tx: {}, wy: {} } } })),
+    mocks.validateScript.mockResolvedValueOnce({
+      ok: true, sourceInfo: { sources: { kw: {}, tx: {}, wy: {} } },
     })
     let finishDownload!: (response: Response) => void
     let downloadStarted!: () => void

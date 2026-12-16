@@ -18,7 +18,7 @@ vi.mock('./logger', () => ({
   logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }))
 
-vi.mock('./music-core/music-pic', () => ({ getPic: vi.fn() }))
+vi.mock('./music-core/dist/music-pic', () => ({ getPic: vi.fn() }))
 
 const { handleGetLyricsAsync, handleGetLyricsBySongIdAsync } = await import('./subsonic-metadata')
 

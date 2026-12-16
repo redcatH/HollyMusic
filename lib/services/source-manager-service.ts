@@ -18,6 +18,8 @@ import { randomUUID, createHash } from 'crypto'
 import { logger } from '@/lib/logger'
 import { sanitizeFilename } from '@/lib/server/download-utils'
 import type { MusicSourcesConfig, SourceConfig } from '@/lib/types/music'
+import type { ValidationResult } from '../music-core/dist/protocol'
+import { getSourceRunner } from '../music-core/dist/runner-client'
 import { musicSourceManager } from '@/lib/music-source-manager'
 import { urlCache } from '@/lib/cache-manager'
 import { readSourceScriptFile, readSourceScriptBytes } from '@/lib/server/source-script-file'
@@ -81,22 +83,6 @@ async function notifyReload(): Promise<void> {
   } catch (e) {
     logger.warn('[source-manager-service] 重建音源实例失败，将依赖下次请求懒重载:', e instanceof Error ? e.message : e)
   }
-}
-
-// 动态 require 模拟器（CommonJS 模块）
-type SimulatorConstructor = new () => {
-  executeScript(content: string): Promise<unknown>
-  sourceInfo: Record<string, unknown>
-}
-let LXEnvironmentSimulatorCtor: SimulatorConstructor | null = null
-async function getSimulatorCtor(): Promise<SimulatorConstructor> {
-  if (LXEnvironmentSimulatorCtor) return LXEnvironmentSimulatorCtor
-  // 复用 lib/music-core/index.js（与 music-source-manager.ts 一致的加载方式）
-  // 相对路径 require，避免 Turbopack 对别名 '@/lx-env-simulator' 的静态解析失败
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const mod = require('../music-core/index')
-  LXEnvironmentSimulatorCtor = (mod.default || mod) as SimulatorConstructor
-  return LXEnvironmentSimulatorCtor
 }
 
 /** 只读配置；首次保存时再创建文件，避免列表查询与新增操作并发时覆盖配置。 */
@@ -203,11 +189,7 @@ export async function scriptExists(relativePath: string): Promise<boolean> {
   }
 }
 
-export interface ScriptValidationResult {
-  ok: boolean
-  sourceInfo?: Record<string, unknown>
-  error?: string
-}
+export type ScriptValidationResult = ValidationResult
 
 /**
  * 预校验脚本（同步等待 inited）。
@@ -216,27 +198,7 @@ export interface ScriptValidationResult {
  * - 成功 → { ok: true, sourceInfo }；失败 → { ok: false, error }
  */
 export async function validateScriptContent(scriptContent: string): Promise<ScriptValidationResult> {
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const runner = require('../music-core/runner-client').getSourceRunner()
-
-  if (runner.mode !== 'inline') {
-    return runner.validateScript(scriptContent, SUBSCRIPTION_REQUEST_TIMEOUT_MS)
-  }
-
-  try {
-    const Ctor = await getSimulatorCtor()
-    const sim = new Ctor()
-    await sim.executeScript(scriptContent)
-    return {
-      ok: true,
-      sourceInfo: sim.sourceInfo,
-    }
-  } catch (e) {
-    return {
-      ok: false,
-      error: e instanceof Error ? e.message : String(e),
-    }
-  }
+  return getSourceRunner().validateScript(scriptContent, SUBSCRIPTION_REQUEST_TIMEOUT_MS)
 }
 
 /**
@@ -506,7 +468,7 @@ export async function importSubscription(subscriptionUrl: string): Promise<Sourc
 
   const relativePath = await saveScript(filename, content)
   try {
-    const sourceInfo = validation.sourceInfo as { name?: string; description?: string } | undefined
+    const { sourceInfo } = validation
     const source = await addSource({
       path: relativePath,
       name: sourceInfo?.name || filename.replace(/\.js$/i, ''),

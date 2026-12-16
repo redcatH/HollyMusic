@@ -1,7 +1,7 @@
 /**
  * 封面 service
  *
- * 独立实现（不依赖 lib/subsonic-*.ts），复用原生封面模块 music-core/music-pic
+ * 独立实现（不依赖 lib/subsonic-*.ts），复用原生封面模块 music-core/dist/music-pic
  * 与 db.resolveMusicInfoById。逻辑与 subsonic-metadata.ts 的 handleCoverArtAsync 一致。
  */
 
@@ -13,8 +13,7 @@ import { BUILTIN_PLATFORM_IDS } from '@/lib/platform-plugins'
 import { publicRequest } from '@/lib/source-testing/network.cjs'
 
 // 原生封面获取模块（参考 lx-music 各源 pic 实现）
-// eslint-disable-next-line @typescript-eslint/no-require-imports
-const { getPic: getPicNative } = require('../music-core/music-pic')
+import { getPic as getPicNative } from '../music-core/dist/music-pic'
 
 export function hasCatalogCover(source: string): boolean {
   return !(BUILTIN_PLATFORM_IDS as readonly string[]).includes(source)

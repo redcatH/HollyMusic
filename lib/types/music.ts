@@ -48,14 +48,7 @@ export interface HealthStatus {
   error?: string
 }
 
-// 音源信息（来自自定义源脚本）
-export interface SourceInfo {
-  sources: Record<string, {
-    type: string
-    actions: string[]
-    qualitys: string[]
-  }>
-}
+export type { SourceInfo } from '../music-core/dist/protocol'
 
 // LX Environment Simulator 实例配置
 export interface LXSimulatorConfig {

@@ -8,36 +8,55 @@
  * 与真实洛雪客户端行为一致——依赖 Node 环境的脚本本就无法在洛雪中运行。
  */
 
-const needle = require('needle')
-const { createCipheriv, publicEncrypt, constants, randomBytes: _randomBytes, createHash } = require('crypto')
-const { inflate: _inflate, deflate: _deflate } = require('zlib')
-const { existsSync, readFileSync } = require('fs')
-const { createScriptSandbox, blockedNetworkReason } = require('./sandbox')
+import needle from 'needle'
+import { createCipheriv, publicEncrypt, constants, randomBytes as _randomBytes, createHash } from 'node:crypto'
+import { inflate as _inflate, deflate as _deflate } from 'node:zlib'
+import { existsSync, readFileSync } from 'node:fs'
+import { createScriptSandbox, blockedNetworkReason } from './sandbox'
+import { errorMessage, type SourceInfo } from './protocol'
+
+interface RequestOptions {
+  method?: needle.NeedleHttpVerbs
+  timeout?: number
+  headers?: needle.NeedleOptions['headers']
+  body?: needle.BodyData
+  form?: needle.BodyData
+  formData?: needle.BodyData
+}
+
+type Transport = (
+  url: string,
+  options: RequestOptions & { method: needle.NeedleHttpVerbs; requestOptions: needle.NeedleOptions },
+  done: (error: Error | null, response: Pick<needle.NeedleResponse, 'body' | 'headers' | 'bytes' | 'raw' | 'statusCode' | 'statusMessage'>) => void,
+) => { aborted?: boolean; abort(): void } | (() => void) | undefined
+
+type ScriptCallback = (error: Error | null, response: unknown, body: unknown) => void
+type RequestHandler = (payload: Record<string, unknown>) => unknown
 
 class LXEnvironmentSimulator {
-  constructor(options = {}) {
+  requestTransport: Transport | null
+  events: { request?: RequestHandler } = {}
+  isInitialized = false
+  sourceInfo: SourceInfo | null = null
+  proxy = { host: '', port: '' }
+  sandbox: ReturnType<typeof createScriptSandbox> | null = null
+
+  constructor(options: { requestTransport?: Transport } = {}) {
     this.requestTransport = options.requestTransport || null
-    this.events = {}
-    this.isInitialized = false
-    this.sourceInfo = null
-    this.proxy = {
-      host: '',
-      port: '',
-    }
-    this.sandbox = null
   }
 
-  /**
-   * 创建脚本沙箱并注入 lx API（每次执行脚本时重建，互不残留）。
-   * 返回 { env, lx }，lx 为沙箱域对象树。
-   */
+  // inited 由脚本回调异步触发，读取时检查初始化结果。
+  private initializedSource(): SourceInfo {
+    if (!this.sourceInfo) throw new Error('脚本未提供音源信息')
+    return this.sourceInfo
+  }
+
   createScriptSandboxEnv() {
-    const self = this
     const env = createScriptSandbox({})
 
     /** 沙箱字节 → 宿主 Buffer；字符串保持原样（crypto/buffer API 入参用）。 */
-    const toHostBuffer = (value) =>
-      typeof value === 'string' ? Buffer.from(value, 'utf8') : Buffer.from(env.toHostValue(value))
+    const toHostBuffer = (value: unknown) =>
+      typeof value === 'string' ? Buffer.from(value, 'utf8') : Buffer.from(env.toHostValue(value) as Uint8Array)
 
     const lx = env.newObject()
 
@@ -55,7 +74,8 @@ class LXEnvironmentSimulator {
     lx.env = 'desktop'
 
     // 当前脚本信息（每次执行前由 executeScript 更新）
-    lx.currentScriptInfo = env.newObject()
+    const currentScriptInfo = env.newObject()
+    lx.currentScriptInfo = currentScriptInfo
 
     /**
      * HTTP 请求方法
@@ -64,7 +84,7 @@ class LXEnvironmentSimulator {
      * @param {function} callback - 沙箱回调 (err, resp, body)
      * @returns {function} 取消请求的函数（沙箱域包装）
      */
-    lx.request = env.wrapFn(function hostRequest(url, options, callback) {
+    lx.request = env.wrapFn((url: string, options: unknown, callback: ScriptCallback) => {
       // SSRF 防护：脚本只能让宿主请求公网 http(s) 地址（与订阅导入的私网校验对齐；
       // SOURCE_ALLOW_PRIVATE_NET=true 可放开，供内网部署的特殊音源使用）
       const blocked = blockedNetworkReason(url)
@@ -74,7 +94,7 @@ class LXEnvironmentSimulator {
         return
       }
 
-      const hostOptions = env.toHostValue(options) || {}
+      const hostOptions = (env.toHostValue(options) || {}) as RequestOptions
       const {
         method = 'get',
         timeout = 5000,
@@ -84,10 +104,10 @@ class LXEnvironmentSimulator {
         formData,
       } = hostOptions
 
-      console.log(`[HTTP] Request: ${method.toUpperCase()} ${url}`)
+      console.info(`[HTTP] Request: ${method.toUpperCase()} ${url}`)
 
-      let data
-      let requestOptions = {
+      let data: needle.BodyData | undefined
+      const requestOptions: needle.NeedleOptions = {
         headers,
         response_timeout: Math.min(timeout, 60000),
         json: true,
@@ -105,13 +125,13 @@ class LXEnvironmentSimulator {
       }
 
       // 处理代理
-      if (self.proxy.host) {
-        requestOptions.agent = self.getRequestAgent(url)
+      if (this.proxy.host) {
+        requestOptions.agent = this.getRequestAgent(url)
       }
 
-      const transport = self.requestTransport || ((url, options, done) => needle.request(
-        options.method, url, options.body, options.requestOptions, done,
-      ).request)
+      const transport: Transport = this.requestTransport || ((url, options, done) => (needle.request(
+        options.method, url, options.body as needle.BodyData, options.requestOptions, done,
+      ) as NodeJS.ReadableStream & { request: import('node:http').ClientRequest }).request)
       const request = transport(
         url,
         { method, body: data, headers, form, formData, timeout, requestOptions },
@@ -145,6 +165,7 @@ class LXEnvironmentSimulator {
 
       // 返回取消函数（wrapFn 'fn' 策略会包装为沙箱域函数）
       return () => {
+        if (typeof request === 'function') return request()
         if (request && !request.aborted) {
           request.abort()
         }
@@ -157,16 +178,16 @@ class LXEnvironmentSimulator {
      * @param {function} handler - 沙箱事件处理函数（宿主侧保留引用直接调用）
      * @returns {Promise}
      */
-    lx.on = env.wrapFn(function hostOn(eventName, handler) {
-      return new Promise((resolve, reject) => {
+    lx.on = env.wrapFn((eventName: string, handler: RequestHandler) => {
+      return new Promise<void>((resolve, reject) => {
         const validEvents = ['request', 'inited', 'updateAlert']
         if (!validEvents.includes(eventName)) {
           return reject(new Error(`不支持的事件: ${eventName}`))
         }
 
         if (eventName === 'request') {
-          self.events.request = handler
-          console.log('[Event] 已注册 request 事件处理器')
+          this.events.request = handler
+          console.info('[Event] 已注册 request 事件处理器')
         }
 
         resolve()
@@ -179,8 +200,8 @@ class LXEnvironmentSimulator {
      * @param {*} data - 事件数据（沙箱对象，宿主侧降维拷贝保存）
      * @returns {Promise}
      */
-    lx.send = env.wrapFn(function hostSend(eventName, data) {
-      return new Promise((resolve, reject) => {
+    lx.send = env.wrapFn((eventName: string, data: { log?: string; updateUrl?: string }) => {
+      return new Promise<void>((resolve, reject) => {
         const validEvents = ['request', 'inited', 'updateAlert']
         if (!validEvents.includes(eventName)) {
           return reject(new Error(`不支持的事件: ${eventName}`))
@@ -188,19 +209,19 @@ class LXEnvironmentSimulator {
 
         switch (eventName) {
           case 'inited':
-            if (self.isInitialized) {
+            if (this.isInitialized) {
               return reject(new Error('脚本已经初始化'))
             }
-            self.isInitialized = true
-            self.sourceInfo = env.toHostValue(data)
-            console.log('[Init] 自定义源初始化成功:', JSON.stringify(self.sourceInfo, null, 2))
+            this.isInitialized = true
+            this.sourceInfo = env.toHostValue(data) as SourceInfo
+            console.info('[Init] 自定义源初始化成功:', JSON.stringify(this.sourceInfo, null, 2))
             resolve()
             break
 
           case 'updateAlert':
-            console.log('[Update Alert]', data && data.log)
+            console.info('[Update Alert]', data && data.log)
             if (data && data.updateUrl) {
-              console.log('[Update URL]', data.updateUrl)
+              console.info('[Update URL]', data.updateUrl)
             }
             resolve()
             break
@@ -218,13 +239,13 @@ class LXEnvironmentSimulator {
     const crypto = env.newObject()
 
     /** AES 加密：入参支持沙箱字节或字符串，返回沙箱字节 */
-    crypto.aesEncrypt = env.wrapFn(function hostAesEncrypt(buffer, mode, key, iv) {
+    crypto.aesEncrypt = env.wrapFn(function hostAesEncrypt(buffer: unknown, mode: string, key: unknown, iv: unknown) {
       const cipher = createCipheriv(String(mode), toHostBuffer(key), iv == null ? null : toHostBuffer(iv))
       return Buffer.concat([cipher.update(toHostBuffer(buffer)), cipher.final()])
     }, 'bytes')
 
     /** RSA 加密（RSA_NO_PADDING，左侧零填充到 128 字节） */
-    crypto.rsaEncrypt = env.wrapFn(function hostRsaEncrypt(buffer, key) {
+    crypto.rsaEncrypt = env.wrapFn(function hostRsaEncrypt(buffer: unknown, key: string) {
       const hostBuffer = toHostBuffer(buffer)
       return publicEncrypt(
         {
@@ -243,15 +264,15 @@ class LXEnvironmentSimulator {
 
     // Buffer 操作（字节以沙箱 Uint8Array 形态过界）
     const bufferApi = env.newObject()
-    bufferApi.from = env.wrapFn(function hostBufferFrom(...args) {
+    bufferApi.from = env.wrapFn(function hostBufferFrom(...args: unknown[]) {
       const first = args[0]
       if (typeof first === 'string') {
-        return Buffer.from(first, typeof args[1] === 'string' ? args[1] : 'utf8')
+        return Buffer.from(first, typeof args[1] === 'string' ? args[1] as BufferEncoding : 'utf8')
       }
-      return Buffer.from(env.toHostValue(first))
+      return toHostBuffer(first)
     }, 'bytes')
     bufferApi.bufToString = env.wrapFn(
-      (buf, format) => Buffer.from(env.toHostValue(buf)).toString(String(format)),
+      (buf, format) => toHostBuffer(buf).toString(String(format) as BufferEncoding),
       'data'
     )
 
@@ -260,7 +281,7 @@ class LXEnvironmentSimulator {
     zlib.inflate = env.wrapFn(
       (buf) =>
         new Promise((resolve, reject) => {
-          _inflate(Buffer.from(env.toHostValue(buf)), (err, data) => {
+          _inflate(toHostBuffer(buf), (err, data) => {
             if (err) reject(new Error(err.message))
             else resolve(data)
           })
@@ -270,7 +291,7 @@ class LXEnvironmentSimulator {
     zlib.deflate = env.wrapFn(
       (data) =>
         new Promise((resolve, reject) => {
-          _deflate(Buffer.from(env.toHostValue(data)), (err, buf) => {
+          _deflate(toHostBuffer(data), (err, buf) => {
             if (err) reject(new Error(err.message))
             else resolve(buf)
           })
@@ -284,7 +305,7 @@ class LXEnvironmentSimulator {
     lx.utils = utils
 
     env.setGlobal('lx', lx)
-    return { env, lx }
+    return { env, lx, currentScriptInfo }
   }
 
   /**
@@ -303,9 +324,10 @@ class LXEnvironmentSimulator {
   /**
    * 获取代理 Agent
    */
-  getRequestAgent(url) {
+  getRequestAgent(url: string): needle.NeedleOptions['agent'] {
     if (!this.proxy.host) return undefined
 
+    // eslint-disable-next-line @typescript-eslint/no-require-imports -- 仅配置代理后加载 tunnel
     const { httpOverHttp, httpsOverHttp } = require('tunnel')
     const httpsRxp = /^https:/
 
@@ -323,10 +345,10 @@ class LXEnvironmentSimulator {
    * @param {string} host - 代理主机
    * @param {string|number} port - 代理端口
    */
-  setProxy(host, port) {
+  setProxy(host: string, port: string | number) {
     this.proxy.host = host
     this.proxy.port = String(port)
-    console.log(`[Proxy] 已设置代理: ${host}:${port}`)
+    console.info(`[Proxy] 已设置代理: ${host}:${port}`)
   }
 
   /**
@@ -334,7 +356,7 @@ class LXEnvironmentSimulator {
    * @param {string} script - 脚本内容
    * @returns {object}
    */
-  parseScriptInfo(script) {
+  parseScriptInfo(script: string) {
     const match = /^\/\*[\S|\s]+?\*\//.exec(script)
     const header = match ? match[0] : ''
 
@@ -364,8 +386,8 @@ class LXEnvironmentSimulator {
       if (!match) continue
 
       const key = match[1]
-      if (infos.hasOwnProperty(key)) {
-        infos[key] = match[2].trim()
+      if (Object.hasOwn(infos, key)) {
+        infos[key as keyof typeof infos] = match[2].trim()
       }
     }
 
@@ -377,8 +399,8 @@ class LXEnvironmentSimulator {
    * @param {string} scriptPath - 脚本文件路径
    * @returns {Promise}
    */
-  async loadScript(scriptPath) {
-    console.log(`\n[Load] 正在加载脚本: ${scriptPath}`)
+  async loadScript(scriptPath: string) {
+    console.info(`\n[Load] 正在加载脚本: ${scriptPath}`)
 
     if (!existsSync(scriptPath)) {
       throw new Error(`脚本文件不存在: ${scriptPath}`)
@@ -393,10 +415,10 @@ class LXEnvironmentSimulator {
    * @param {string} scriptContent - 脚本内容
    * @returns {Promise}
    */
-  async executeScript(scriptContent) {
+  async executeScript(scriptContent: string): Promise<SourceInfo> {
     // 解析脚本信息
     const scriptInfo = this.parseScriptInfo(scriptContent)
-    console.log('[Script Info]', scriptInfo)
+    console.info('[Script Info]', scriptInfo)
 
     // 重建沙箱（同一实例重载脚本时清掉旧环境与旧状态）
     if (this.sandbox) {
@@ -407,36 +429,36 @@ class LXEnvironmentSimulator {
     this.events = {}
     this.isInitialized = false
     this.sourceInfo = null
-    const { env, lx } = this.createScriptSandboxEnv()
+    const { env, currentScriptInfo } = this.createScriptSandboxEnv()
     this.sandbox = env
 
     // 反篡改脚本会读取 rawScript 与自身比对，必须完整提供
-    lx.currentScriptInfo.name = scriptInfo.name
-    lx.currentScriptInfo.description = scriptInfo.description
-    lx.currentScriptInfo.version = scriptInfo.version
-    lx.currentScriptInfo.author = scriptInfo.author
-    lx.currentScriptInfo.homepage = scriptInfo.homepage
-    lx.currentScriptInfo.rawScript = scriptContent
+    currentScriptInfo.name = scriptInfo.name
+    currentScriptInfo.description = scriptInfo.description
+    currentScriptInfo.version = scriptInfo.version
+    currentScriptInfo.author = scriptInfo.author
+    currentScriptInfo.homepage = scriptInfo.homepage
+    currentScriptInfo.rawScript = scriptContent
 
     // 创建错误捕获
-    let initError = null
-    let errorDetails = []
+    let initError: Error | null = null
+    const errorDetails: { message: string; stack?: string }[] = []
 
-    const errorHandler = (error) => {
+    const errorHandler = (error: Error) => {
       if (!this.isInitialized) {
         initError = error
         errorDetails.push({
           message: error.message,
           stack: error.stack,
         })
-        console.error('[Init Error]', error.message)
-        if (error.stack) {
+        console.error('[Init Error]', errorMessage(error))
+        if (error instanceof Error && error.stack) {
           console.error('[Stack]', error.stack)
         }
       }
     }
 
-    const rejectionHandler = (reason) => {
+    const rejectionHandler = (reason: unknown) => {
       if (!this.isInitialized) {
         const error = reason instanceof Error ? reason : new Error(String(reason))
         initError = error
@@ -444,8 +466,8 @@ class LXEnvironmentSimulator {
           message: error.message,
           stack: error.stack,
         })
-        console.error('[Unhandled Rejection]', error.message)
-        if (error.stack) {
+        console.error('[Unhandled Rejection]', errorMessage(error))
+        if (error instanceof Error && error.stack) {
           console.error('[Stack]', error.stack)
         }
       }
@@ -455,12 +477,12 @@ class LXEnvironmentSimulator {
     process.on('unhandledRejection', rejectionHandler)
 
     try {
-      console.log('[Execute] 在沙箱中执行脚本...')
+      console.info('[Execute] 在沙箱中执行脚本...')
 
       // 在沙箱中执行脚本（同步部分；timeout 仅防同步死循环）
       env.runScript(scriptContent, 'custom-source-script.js')
 
-      console.log('[Execute] 脚本代码执行完成，等待初始化...')
+      console.info('[Execute] 脚本代码执行完成，等待初始化...')
 
       // 等待初始化完成（给异步操作更多时间）
       const maxWaitTime = 5000 // 最多等待5秒
@@ -480,11 +502,11 @@ class LXEnvironmentSimulator {
         throw initError || new Error('脚本未调用初始化事件（超时）')
       }
 
-      console.log('[Success] 脚本加载成功\n')
-      return this.sourceInfo
+      console.info('[Success] 脚本加载成功\n')
+      return this.initializedSource()
     } catch (error) {
-      console.error('[Error] 脚本执行失败:', error.message)
-      if (error.stack) {
+      console.error('[Error] 脚本执行失败:', errorMessage(error))
+      if (error instanceof Error && error.stack) {
         console.error('[Stack]', error.stack)
       }
       throw error
@@ -501,8 +523,8 @@ class LXEnvironmentSimulator {
    * @param {object} info - 请求信息（宿主对象，转沙箱后传给脚本）
    * @returns {Promise}
    */
-  async callAPI(source, action, info) {
-    if (!this.isInitialized) {
+  async callAPI(source: string, action: string, info: object) {
+    if (!this.isInitialized || !this.sourceInfo || !this.sandbox) {
       throw new Error('脚本尚未初始化')
     }
 
@@ -511,7 +533,7 @@ class LXEnvironmentSimulator {
     }
 
     // 检查源是否支持
-    if (!this.sourceInfo.sources[source]) {
+    if (!this.sourceInfo?.sources[source]) {
       throw new Error(`不支持的音源: ${source}`)
     }
 
@@ -521,8 +543,8 @@ class LXEnvironmentSimulator {
       throw new Error(`音源 ${source} 不支持操作: ${action}`)
     }
 
-    console.log(`[API Call] ${source}.${action}`)
-    console.log('[Info]', JSON.stringify(info))
+    console.info(`[API Call] ${source}.${action}`)
+    console.info('[Info]', JSON.stringify(info))
 
     try {
       // 入参在沙箱域组装；脚本返回值转回宿主纯数据
@@ -534,10 +556,10 @@ class LXEnvironmentSimulator {
       const result = await this.events.request(payload)
       const hostResult = this.sandbox.toHostValue(result)
 
-      console.log('[Result]', JSON.stringify(hostResult, null, 2))
+      console.info('[Result]', JSON.stringify(hostResult, null, 2))
       return hostResult
     } catch (error) {
-      console.error('[API Error]', error.message)
+      console.error('[API Error]', errorMessage(error))
       throw error
     }
   }
@@ -549,7 +571,7 @@ class LXEnvironmentSimulator {
    * @param {string} quality - 音质
    * @returns {Promise<string>}
    */
-  async getMusicUrl(source, musicInfo, quality = '320k') {
+  async getMusicUrl(source: string, musicInfo: object, quality = '320k') {
     const result = await this.callAPI(source, 'musicUrl', {
       type: quality,
       musicInfo,
@@ -563,7 +585,7 @@ class LXEnvironmentSimulator {
    * @param {object} musicInfo - 歌曲信息
    * @returns {Promise<object>}
    */
-  async getLyric(source, musicInfo) {
+  async getLyric(source: string, musicInfo: object) {
     const result = await this.callAPI(source, 'lyric', {
       musicInfo,
     })
@@ -576,7 +598,7 @@ class LXEnvironmentSimulator {
    * @param {object} musicInfo - 歌曲信息
    * @returns {Promise<string>}
    */
-  async getPic(source, musicInfo) {
+  async getPic(source: string, musicInfo: object) {
     const result = await this.callAPI(source, 'pic', {
       musicInfo,
     })
@@ -588,7 +610,7 @@ class LXEnvironmentSimulator {
    * @returns {Array<string>}
    */
   getSupportedSources() {
-    if (!this.isInitialized) {
+    if (!this.isInitialized || !this.sourceInfo) {
       return []
     }
     return Object.keys(this.sourceInfo.sources)
@@ -599,8 +621,8 @@ class LXEnvironmentSimulator {
    * @param {string} source - 音源
    * @returns {Array<string>}
    */
-  getSupportedActions(source) {
-    if (!this.isInitialized || !this.sourceInfo.sources[source]) {
+  getSupportedActions(source: string) {
+    if (!this.isInitialized || !this.sourceInfo?.sources[source]) {
       return []
     }
     return this.sourceInfo.sources[source].actions
@@ -611,12 +633,12 @@ class LXEnvironmentSimulator {
    * @param {string} source - 音源
    * @returns {Array<string>}
    */
-  getSupportedQualitys(source) {
-    if (!this.isInitialized || !this.sourceInfo.sources[source]) {
+  getSupportedQualitys(source: string) {
+    if (!this.isInitialized || !this.sourceInfo?.sources[source]) {
       return []
     }
     return this.sourceInfo.sources[source].qualitys
   }
 }
 
-module.exports = LXEnvironmentSimulator
+export = LXEnvironmentSimulator

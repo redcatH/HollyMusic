@@ -1,5 +1,5 @@
 import type { MusicInfo, QualityInfo, SearchResult } from '../../contracts/music.ts'
-import request from '../../music-core/request.js'
+import request from '../../music-core/dist/request.js'
 import { decodeName, formatPlayTime, formatSingerName, formatSize, pagination } from './common.ts'
 
 interface KugouSong {

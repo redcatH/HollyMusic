@@ -11,39 +11,40 @@
  * 总 45s，歌词/封面 5s），本层只做心跳失联检测，不重复造调用超时。
  */
 
-'use strict'
-
-const { spawn } = require('child_process')
-const path = require('path')
-const { existsSync } = require('fs')
+import { spawn, type ChildProcess } from 'node:child_process'
+import path from 'node:path'
+import { existsSync } from 'node:fs'
+import LXEnvironmentSimulator from './index'
+import { errorMessage, type Command, type Payloads, type Results, type Reply, type SourceInfo, type SourceSlot, type ValidationResult } from './protocol'
 
 // Next/vitest 环境用项目 logger；裸 Node（冒烟脚本）回退 console
-let loggerApi = null
+let loggerApi: Pick<Console, 'debug' | 'info' | 'warn' | 'error'> | null = null
 try {
-  loggerApi = require('../logger').logger
+  // eslint-disable-next-line @typescript-eslint/no-require-imports -- 独立 Node 进程不依赖 Next 的日志模块
+  loggerApi = require('../../logger').logger
 } catch {
   loggerApi = null
 }
 const log = {
-  debug: (...args) => (loggerApi ? loggerApi.debug(...args) : console.log('[runner-client]', ...args)),
-  info: (...args) => (loggerApi ? loggerApi.info(...args) : console.log('[runner-client]', ...args)),
-  warn: (...args) => (loggerApi ? loggerApi.warn(...args) : console.warn('[runner-client]', ...args)),
-  error: (...args) => (loggerApi ? loggerApi.error(...args) : console.error('[runner-client]', ...args)),
+  debug: (...args: unknown[]) => (loggerApi ? loggerApi.debug(...args) : console.info('[runner-client]', ...args)),
+  info: (...args: unknown[]) => (loggerApi ? loggerApi.info(...args) : console.info('[runner-client]', ...args)),
+  warn: (...args: unknown[]) => (loggerApi ? loggerApi.warn(...args) : console.warn('[runner-client]', ...args)),
+  error: (...args: unknown[]) => (loggerApi ? loggerApi.error(...args) : console.error('[runner-client]', ...args)),
 }
 
 /**
  * 解析 runner.js 的真实文件路径。
  * 打包器会把本模块内联进 bundle 并重写 __dirname（standalone 下指向
  * .next/server/chunks），因此优先用 process.cwd() 定位磁盘上的
- * lib/music-core/runner.js（dev / standalone / vitest 三种运行形态的
+ * lib/music-core/dist/runner.js（dev / standalone / vitest 三种运行形态的
  * cwd 都是项目根或部署根，该文件经 outputFileTracingIncludes 必然存在）；
  * __dirname 仅作裸 Node 场景兜底。
  */
-let cachedRunnerPath = null
+let cachedRunnerPath: string | null = null
 function getRunnerPath() {
   if (!cachedRunnerPath) {
     const candidates = [
-      path.join(process.cwd(), 'lib', 'music-core', 'runner.js'),
+      path.join(process.cwd(), 'lib', 'music-core', 'dist', 'runner.js'),
       path.join(__dirname, 'runner.js'),
     ]
     cachedRunnerPath = candidates.find((p) => existsSync(p)) || candidates[0]
@@ -65,9 +66,9 @@ const DEFAULT_OPTIONS = {
   backoffMaxMs: 60_000,
   /** permission 加固下子进程允许读取的目录（默认仅代码/依赖/音源脚本，不含项目根，
    *  防止 vm 逃逸后读取 .env（AUTH_SECRET）与 SQLite 数据库） */
-  permissionAllowReadDirs: null,
+  permissionAllowReadDirs: null as string[] | null,
   /** 附加注入子进程的环境变量（如测试的 SOURCE_ALLOW_PRIVATE_NET） */
-  extraEnv: null,
+  extraEnv: null as NodeJS.ProcessEnv | null,
 }
 
 /**
@@ -94,40 +95,42 @@ const CHILD_ENV_ALLOWLIST = [
   'SOURCE_RUNNER_MODE',
 ]
 
-function buildChildEnv(extraEnv) {
-  const childEnv = {}
+export function buildChildEnv(extraEnv?: NodeJS.ProcessEnv | null): NodeJS.ProcessEnv {
+  const childEnv: NodeJS.ProcessEnv = {}
   for (const key of CHILD_ENV_ALLOWLIST) {
     if (process.env[key] !== undefined) childEnv[key] = process.env[key]
   }
   return Object.assign(childEnv, extraEnv || {})
 }
 
-class SourceRunnerClient {
-  /**
-   * @param {Partial<typeof DEFAULT_OPTIONS>} [options]
-   */
-  constructor(options = {}) {
+type RunnerState = 'idle' | 'starting' | 'running' | 'restarting' | 'tripped' | 'stopped'
+interface PendingRequest {
+  resolve(value: unknown): void
+  reject(error: Error): void
+  label: keyof Payloads
+}
+
+export class SourceRunnerClient {
+  readonly options: typeof DEFAULT_OPTIONS
+  child: ChildProcess | null = null
+  startPromise: Promise<void> | null = null
+  pending = new Map<number, PendingRequest>()
+  slotRegistry = new Map<string, { scriptPath: string | null; liveSlotId: number }>()
+  slotSeq = 1
+  reqSeq = 1
+  heartbeatTimer: NodeJS.Timeout | null = null
+  heartbeatMisses = 0
+  restartHistory: number[] = []
+  restartAttempt = 0
+  restartTimer: NodeJS.Timeout | null = null
+  state: RunnerState = 'idle'
+  trippedAt?: number
+  closing = false
+  permissionFlags: string[] | null = null
+  exitHooksBound = false
+
+  constructor(options: Partial<typeof DEFAULT_OPTIONS> = {}) {
     this.options = { ...DEFAULT_OPTIONS, ...options }
-    /** @type {import('child_process').ChildProcess | null} */
-    this.child = null
-    this.startPromise = null
-    /** @type {Map<number, { resolve: (v: unknown) => void, reject: (e: Error) => void, label: string }>} */
-    this.pending = new Map()
-    /** 逻辑 slot（重启后重映射）：logicalKey → { scriptPath, liveSlotId } */
-    this.slotRegistry = new Map()
-    this.slotSeq = 1
-    this.reqSeq = 1
-    this.heartbeatTimer = null
-    this.heartbeatMisses = 0
-    this.restartHistory = []
-    this.restartAttempt = 0
-    this.restartTimer = null
-    /** idle | starting | running | restarting | tripped | stopped */
-    this.state = 'idle'
-    this.closing = false
-    /** null = 未探测；数组 = 探测结果（空数组表示不支持 permission flag） */
-    this.permissionFlags = null
-    this.exitHooksBound = false
   }
 
   get mode() {
@@ -144,7 +147,7 @@ class SourceRunnerClient {
    * 获取一个音源 slot 代理（接口与 LXEnvironmentSimulator 的使用面对齐：
    * loadScript / getMusicUrl / getLyric / getPic / dispose）。
    */
-  async acquireSlot() {
+  async acquireSlot(): Promise<SourceSlot> {
     if (this.mode === 'inline') return createInlineSlot()
 
     if (this.state === 'tripped') {
@@ -156,47 +159,46 @@ class SourceRunnerClient {
     const { slotId } = await this.request('slot.create', {})
     this.slotRegistry.set(logicalKey, { scriptPath: null, liveSlotId: slotId })
 
-    const self = this
     return {
-      loadScript: async function loadScript(scriptPath) {
-        const info = await self.request('slot.load', {
-          slotId: self.liveSlotIdOf(logicalKey),
+      loadScript: async (scriptPath) => {
+        const info = await this.request('slot.load', {
+          slotId: this.liveSlotIdOf(logicalKey),
           scriptPath,
         })
-        const entry = self.slotRegistry.get(logicalKey)
+        const entry = this.slotRegistry.get(logicalKey)
         if (entry) entry.scriptPath = scriptPath
         return info
       },
       getMusicUrl: (source, musicInfo, quality) =>
-        self
+        this
           .request('slot.call', {
-            slotId: self.liveSlotIdOf(logicalKey),
+            slotId: this.liveSlotIdOf(logicalKey),
             method: 'getMusicUrl',
             args: [source, musicInfo, quality],
           })
           .then(decodeIpcValue),
       getLyric: (source, musicInfo) =>
-        self
+        this
           .request('slot.call', {
-            slotId: self.liveSlotIdOf(logicalKey),
+            slotId: this.liveSlotIdOf(logicalKey),
             method: 'getLyric',
             args: [source, musicInfo],
           })
           .then(decodeIpcValue),
       getPic: (...args) =>
-        self
+        this
           .request('slot.call', {
-            slotId: self.liveSlotIdOf(logicalKey),
+            slotId: this.liveSlotIdOf(logicalKey),
             method: 'getPic',
             args,
           })
           .then(decodeIpcValue),
       dispose: async () => {
-        const entry = self.slotRegistry.get(logicalKey)
-        self.slotRegistry.delete(logicalKey)
+        const entry = this.slotRegistry.get(logicalKey)
+        this.slotRegistry.delete(logicalKey)
         if (!entry) return
         try {
-          await self.request('slot.dispose', { slotId: entry.liveSlotId })
+          await this.request('slot.dispose', { slotId: entry.liveSlotId })
         } catch {
           // 进程可能已重启/关闭，slot 不存在属预期
         }
@@ -210,7 +212,7 @@ class SourceRunnerClient {
    * @param {number} [timeoutMs]
    * @returns {Promise<{ ok: boolean, sourceInfo?: unknown, error?: string }>}
    */
-  async validateScript(scriptContent, timeoutMs = 15_000) {
+  async validateScript(scriptContent: string, timeoutMs = 15_000): Promise<ValidationResult> {
     if (this.mode === 'inline') return validateInline(scriptContent)
 
     const flags = await this.resolveExecArgv()
@@ -224,7 +226,7 @@ class SourceRunnerClient {
 
     return new Promise((resolve) => {
       let settled = false
-      const finish = (result) => {
+      const finish = (result: ValidationResult) => {
         if (settled) return
         settled = true
         clearTimeout(timer)
@@ -240,7 +242,7 @@ class SourceRunnerClient {
         } catch {}
       }, timeoutMs)
 
-      child.on('message', (msg) => {
+      child.on('message', (msg: Reply<SourceInfo>) => {
         if (msg && msg.t === 'result') {
           if (msg.ok) finish({ ok: true, sourceInfo: msg.value })
           else finish({ ok: false, error: msg.error && msg.error.message ? msg.error.message : '校验失败' })
@@ -250,13 +252,13 @@ class SourceRunnerClient {
         finish({ ok: false, error: '校验进程异常退出' })
       })
       child.on('error', (err) => {
-        finish({ ok: false, error: `校验进程启动失败: ${err.message}` })
+        finish({ ok: false, error: `校验进程启动失败: ${errorMessage(err)}` })
       })
 
       try {
-        child.send({ t: 'validate', reqId: 1, content: scriptContent })
+        child.send({ t: 'validate', reqId: 1, content: scriptContent } satisfies Command)
       } catch (err) {
-        finish({ ok: false, error: `校验消息发送失败: ${err.message}` })
+        finish({ ok: false, error: `校验消息发送失败: ${errorMessage(err)}` })
       }
     })
   }
@@ -274,7 +276,7 @@ class SourceRunnerClient {
     this.rejectAllPending(new Error('音源运行器已关闭'))
     if (this.child) {
       try {
-        this.child.send({ t: 'shutdown' })
+        this.child.send({ t: 'shutdown', reqId: 0 } satisfies Command)
       } catch {}
       try {
         this.child.kill('SIGTERM')
@@ -323,19 +325,19 @@ class SourceRunnerClient {
 
   async startInner() {
     const flags = await this.resolveExecArgv()
-    await new Promise((resolve, reject) => {
+    await new Promise<void>((resolve, reject) => {
       // spawn + 'ipc' 等价 fork（见 validateScript 内注释）
       const child = spawn(process.execPath, [...flags, getRunnerPath()], {
         stdio: ['inherit', 'inherit', 'inherit', 'ipc'],
         env: buildChildEnv(this.options.extraEnv),
       })
       this.child = child
-      let spawnError = null
+      let spawnError: Error | null = null
 
       child.on('error', (err) => {
         spawnError = err
       })
-      child.on('message', (msg) => this.handleMessage(msg))
+      child.on('message', (msg: Reply) => this.handleMessage(msg))
       child.on('exit', (code, signal) => this.handleExit(code, signal))
 
       // fork 返回即认为 channel 建立（首条消息由系统缓冲）；
@@ -376,7 +378,7 @@ class SourceRunnerClient {
     }
   }
 
-  handleMessage(msg) {
+  handleMessage(msg: Reply) {
     if (!msg) return
     if (msg.t === 'pong') {
       this.heartbeatMisses = 0
@@ -391,7 +393,7 @@ class SourceRunnerClient {
     }
   }
 
-  handleExit(code, signal) {
+  handleExit(code: number | null, signal: NodeJS.Signals | null) {
     this.child = null
     this.stopHeartbeat()
     this.rejectAllPending(new Error(`音源子进程退出（code=${code} signal=${signal}）`))
@@ -451,7 +453,7 @@ class SourceRunnerClient {
         return
       }
       try {
-        this.child.send({ t: 'ping', reqId: 0 })
+        this.child.send({ t: 'ping', reqId: 0 } satisfies Command)
       } catch {}
     }, this.options.heartbeatIntervalMs)
   }
@@ -467,13 +469,13 @@ class SourceRunnerClient {
   // IPC 请求
   // ------------------------------------------------------------------
 
-  liveSlotIdOf(logicalKey) {
+  liveSlotIdOf(logicalKey: string) {
     const entry = this.slotRegistry.get(logicalKey)
     if (!entry) throw new Error('音源 slot 已释放')
     return entry.liveSlotId
   }
 
-  request(type, payload) {
+  request<K extends keyof Payloads>(type: K, payload: Payloads[K]): Promise<Results[K]> {
     if (!this.child || this.state !== 'running') {
       return Promise.reject(new Error('音源运行器不可用'))
     }
@@ -481,8 +483,9 @@ class SourceRunnerClient {
   }
 
   /** 内部 IPC 请求（不检查对外状态，供启动/恢复流程使用）。 */
-  rawRequest(type, payload) {
-    if (!this.child) {
+  rawRequest<K extends keyof Payloads>(type: K, payload: Payloads[K]): Promise<Results[K]> {
+    const child = this.child
+    if (!child) {
       return Promise.reject(new Error('音源运行器不可用'))
     }
     const reqId = this.reqSeq++
@@ -490,15 +493,15 @@ class SourceRunnerClient {
     return new Promise((resolve, reject) => {
       this.pending.set(reqId, { resolve, reject, label })
       try {
-        this.child.send({ t: type, reqId, ...payload })
+        child.send({ t: type, reqId, ...payload })
       } catch (err) {
         this.pending.delete(reqId)
-        reject(new Error(`IPC 发送失败: ${err.message}`))
+        reject(new Error(`IPC 发送失败: ${errorMessage(err)}`))
       }
     })
   }
 
-  rejectAllPending(err) {
+  rejectAllPending(err: Error) {
     for (const entry of this.pending.values()) entry.reject(err)
     this.pending.clear()
   }
@@ -551,14 +554,14 @@ class SourceRunnerClient {
  * 按序尝试；都不支持则回退空数组（普通进程隔离）。
  * @returns {Promise<string[]>}
  */
-function probePermissionFlags(extraDirs) {
+function probePermissionFlags(extraDirs: string[]) {
   const readFlags = extraDirs.map(directory => `--allow-fs-read=${directory}`)
   const candidates = [
     ['--experimental-permission', ...readFlags],
     ['--permission', ...readFlags],
   ]
 
-  const tryProbe = (flags) =>
+  const tryProbe = (flags: string[]): Promise<string[]> =>
     new Promise((resolve) => {
       const child = spawn(process.execPath, [...flags, getRunnerPath(), "--probe"], { stdio: "ignore" })
       child.on('error', () => resolve([]))
@@ -572,8 +575,7 @@ function probePermissionFlags(extraDirs) {
 // inline 逃生舱（等价 P0：主进程直连 vm 沙箱）
 // ------------------------------------------------------------------
 
-function createInlineSlot() {
-  const LXEnvironmentSimulator = require('./index')
+function createInlineSlot(): SourceSlot {
   const sim = new LXEnvironmentSimulator()
   return {
     loadScript: (scriptPath) => sim.loadScript(scriptPath),
@@ -582,34 +584,33 @@ function createInlineSlot() {
     getPic: (...args) => sim.getPic(...args),
     dispose: () => {
       try {
-        if (typeof sim.dispose === 'function') sim.dispose()
+        sim.dispose()
       } catch {}
     },
   }
 }
 
-async function validateInline(scriptContent) {
-  let sim = null
+async function validateInline(scriptContent: string): Promise<ValidationResult> {
+  let sim: LXEnvironmentSimulator | null = null
   try {
-    const LXEnvironmentSimulator = require('./index')
     sim = new LXEnvironmentSimulator()
     const info = await sim.executeScript(scriptContent)
-    return { ok: true, sourceInfo: sim.sourceInfo }
+    return { ok: true, sourceInfo: info }
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) }
   } finally {
     try {
-      if (sim && typeof sim.dispose === 'function') sim.dispose()
+      sim?.dispose()
     } catch {}
   }
 }
 
 /** 解码 IPC 结果中的 base64 字节标记。 */
-function decodeIpcValue(value) {
+function decodeIpcValue(value: unknown) {
   if (
     value !== null &&
     typeof value === 'object' &&
-    typeof value.__ipcBytes === 'string' &&
+    '__ipcBytes' in value && typeof value.__ipcBytes === 'string' &&
     !Array.isArray(value)
   ) {
     return Buffer.from(value.__ipcBytes, 'base64')
@@ -617,12 +618,10 @@ function decodeIpcValue(value) {
   return value
 }
 
-let sharedClient = null
+let sharedClient: SourceRunnerClient | null = null
 
 /** 共享单例（音源管理器与预校验共用一个常驻 runner）。 */
-function getSourceRunner() {
+export function getSourceRunner() {
   if (!sharedClient) sharedClient = new SourceRunnerClient()
   return sharedClient
 }
-
-module.exports = { SourceRunnerClient, getSourceRunner, buildChildEnv }

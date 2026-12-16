@@ -26,14 +26,18 @@ hooks/            播放、搜索、歌词、歌单等 hooks
 lib/api/          前端 API 客户端
 lib/contracts/    听众端共享类型及 HTTP 契约，独立于框架、DOM 和 Node
 lib/services/     服务端业务逻辑
+lib/music-core/src/  LX 自定义音源兼容引擎、沙箱与子进程执行器
 app/api/          Next.js API 路由
 app/rest/         Subsonic 协议入口
 public/           PWA 图标、manifest.json、sw.js
 prisma/           数据库 schema 与迁移
 custom-sources/   本地音源脚本（不提交）
 config/           本地音源配置与可选初始用户
-lx-env-simulator/ 洛雪音源兼容层
 ```
+
+LX 引擎由 `pnpm build:core` 独立编译到 `lib/music-core/dist/`。该目录包含供 Node 子进程直接加载的 CommonJS 和供应用使用的类型声明，无需提交。开发启动、测试、类型检查和构建命令会先编译引擎。直接运行 `scripts/lx-debug/test-source.js` 等调试工具前，先执行 `pnpm build:core`。
+
+修改引擎源码后重新编译并重启常驻音源进程。用户导入的 JS 仍由 LX 沙箱原样执行，无需编译、转换或重新导入。音源配置仍支持热重载。
 
 浏览器通过前端调用 `/api`；开发时 Vite 代理到 Next.js，生产环境由 nginx 托管 SPA 并反代 API。`@/*` 指向仓库根目录，`@@/*` 指向 `frontend/src/`。
 

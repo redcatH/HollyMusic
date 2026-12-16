@@ -13,7 +13,7 @@ import path from 'node:path'
  */
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const { SourceRunnerClient, buildChildEnv } = require('./runner-client')
+const { SourceRunnerClient, buildChildEnv } = require('./dist/runner-client')
 
 describe('buildChildEnv 白名单（防环境变量泄漏）', () => {
   it('业务机密不进入子进程环境变量', () => {
@@ -54,9 +54,12 @@ send(EVENT_NAMES.inited, { sources: { kw: { type: 'music', actions: ['musicUrl']
 setInterval(() => { while (true) {} }, 1)
 `
 
+const tempScripts = new Set<string>()
+
 function writeTempScript(content: string): string {
   const file = path.join(os.tmpdir(), `lx-runner-test-${Date.now()}-${Math.random().toString(36).slice(2)}.js`)
   fs.writeFileSync(file, content, 'utf-8')
+  tempScripts.add(file)
   return file
 }
 
@@ -88,7 +91,39 @@ describe('SourceRunnerClient 子进程集成', () => {
 
   afterEach(async () => {
     for (const c of clients.splice(0)) c.shutdown()
+    for (const file of tempScripts) fs.rmSync(file, { force: true })
+    tempScripts.clear()
     delete process.env.SOURCE_RUNNER_MODE
+  })
+
+  it.each(['process', 'inline'])('用户 JS 在 %s 模式下保持同一协议与二进制结果', async mode => {
+    const previous = process.env.SOURCE_RUNNER_MODE
+    process.env.SOURCE_RUNNER_MODE = mode
+    try {
+      const content = `
+        const { EVENT_NAMES, on, send, utils } = globalThis.lx
+        on(EVENT_NAMES.request, async ({ source, action, info }) => {
+          if (action === 'pic') return utils.buffer.from([0, 127, 255])
+          return [source, action, info.musicInfo.songmid, info.type].join('/')
+        })
+        setTimeout(() => send(EVENT_NAMES.inited, {
+          sources: { kw: { type: 'music', actions: ['musicUrl', 'pic'], qualitys: ['hires'] } }
+        }), 10)
+      `
+      const runner = createClient()
+      const validation = await runner.validateScript(content)
+      expect(validation.ok).toBe(true)
+      const slot = await runner.acquireSlot()
+      const info = await slot.loadScript(writeTempScript(content))
+      expect(info).toEqual(validation.sourceInfo)
+      await expect(slot.getMusicUrl('kw', MUSIC_INFO, 'hires')).resolves.toBe('kw/musicUrl/test-song/hires')
+      await expect(slot.getPic('kw', MUSIC_INFO)).resolves.toEqual(Buffer.from([0, 127, 255]))
+      await expect(slot.getLyric('kw', MUSIC_INFO)).rejects.toThrow('不支持操作')
+      await slot.dispose()
+    } finally {
+      if (previous === undefined) delete process.env.SOURCE_RUNNER_MODE
+      else process.env.SOURCE_RUNNER_MODE = previous
+    }
   })
 
   it(

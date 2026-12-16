@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
-import { createScriptSandbox, blockedNetworkReason } from './sandbox'
+import { createScriptSandbox, blockedNetworkReason } from './dist/sandbox'
 
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 

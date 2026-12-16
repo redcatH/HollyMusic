@@ -14,11 +14,19 @@
  * - 宿主对象（Buffer、Error、Promise、URL 实例等）绝不直接进入沙箱。
  */
 
-'use strict'
+import vm from 'node:vm'
+import { Buffer } from 'node:buffer'
+import { TextDecoder as HostTextDecoder } from 'node:util'
+import { errorMessage } from './protocol'
 
-const vm = require('vm')
-const { Buffer } = require('buffer')
-const { TextDecoder: HostTextDecoder } = require('util')
+type LogLevel = 'log' | 'info' | 'debug' | 'warn' | 'error'
+interface SandboxOptions {
+  onLog?: (level: LogLevel, message: string) => void
+  syncTimeout?: number
+}
+type Converter = (value: unknown) => unknown
+type Conversion = 'data' | 'bytes' | 'fn' | 'promise' | 'promiseBytes' | 'none'
+type SandboxObject = Record<string, unknown>
 
 const DEFAULT_SYNC_TIMEOUT = 10_000
 const MAX_ACTIVE_TIMERS = 200
@@ -35,7 +43,7 @@ const SKIP_HOST_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
  * 注意：只做字面 host 判定（含 localhost/私网 IPv4/IPv6 保留段），
  * 不解析 DNS——DNS rebinding 场景由进程级隔离兜底。
  */
-function blockedNetworkReason(rawUrl) {
+export function blockedNetworkReason(rawUrl: unknown): string | null {
   let parsed
   try {
     parsed = new URL(String(rawUrl))
@@ -73,7 +81,7 @@ function blockedNetworkReason(rawUrl) {
 }
 
 /** 宿主侧 URL 解析，返回纯数据（字段 + searchParams 键值对数组）。 */
-function hostUrlParse(input, base) {
+function hostUrlParse(input: string, base?: string) {
   let parsed
   try {
     parsed = base ? new URL(input, base) : new URL(input)
@@ -191,30 +199,30 @@ const BOOTSTRAP = `
  * @param {number} [options.syncTimeout] 同步执行超时（毫秒），防死循环。
  * @returns 沙箱句柄（见各方法注释）
  */
-function createScriptSandbox(options = {}) {
+export function createScriptSandbox(options: SandboxOptions = {}) {
   const syncTimeout = options.syncTimeout || DEFAULT_SYNC_TIMEOUT
-  const onLog =
+  const onLog: NonNullable<SandboxOptions['onLog']> =
     typeof options.onLog === 'function'
       ? options.onLog
       : (level, message) => {
           if (level === 'error') console.error(`[music-source] ${message}`)
           else if (level === 'warn') console.warn(`[music-source] ${message}`)
-          else console.log(`[music-source] ${message}`)
+          else console.info(`[music-source] ${message}`)
         }
 
   const context = vm.createContext(Object.create(null))
 
   // 预取沙箱域构造器（宿主侧持引用，用于在沙箱域创建对象）
-  const sandboxJSON = vm.runInContext('JSON', context)
-  const sandboxUint8Array = vm.runInContext('Uint8Array', context)
-  const sandboxErrorCtor = vm.runInContext('Error', context)
-  const sandboxPromise = vm.runInContext('Promise', context)
+  const sandboxJSON: JSON = vm.runInContext('JSON', context)
+  const sandboxUint8Array: Uint8ArrayConstructor = vm.runInContext('Uint8Array', context)
+  const sandboxErrorCtor: ErrorConstructor = vm.runInContext('Error', context)
+  const sandboxPromise: PromiseConstructor = vm.runInContext('Promise', context)
 
   /**
    * 宿主值 → 沙箱数据（JSON 桥，彻底断开原型链）。
    * 原始类型直通；无法序列化的值降级为占位字符串。
    */
-  function toData(value) {
+  function toData(value: unknown): unknown {
     if (value === null || value === undefined) return value
     const type = typeof value
     if (type === 'string' || type === 'number' || type === 'boolean') return value
@@ -226,18 +234,18 @@ function createScriptSandbox(options = {}) {
   }
 
   /** 宿主 Buffer/TypedArray → 沙箱 Uint8Array（数据拷贝，原型链在沙箱）。 */
-  function toBytes(buffer) {
-    return new sandboxUint8Array(buffer)
+  function toBytes(buffer: unknown) {
+    return new sandboxUint8Array(buffer as ArrayLike<number>)
   }
 
   /** 在沙箱域构造 Error（err 可为 Error 或任意值）。 */
-  function sandboxError(err) {
-    const message = err && err.message ? String(err.message) : String(err)
+  function sandboxError(err: unknown) {
+    const message = errorMessage(err)
     return new sandboxErrorCtor(message)
   }
 
   /** 宿主 Promise → 沙箱 Promise（resolve 值经 conv 转换，reject 转沙箱 Error）。 */
-  function toSandboxPromise(promise, conv) {
+  function toSandboxPromise(promise: unknown, conv: Converter) {
     return new sandboxPromise((resolve, reject) => {
       Promise.resolve(promise).then(
         (value) => resolve(conv ? conv(value) : undefined),
@@ -248,7 +256,7 @@ function createScriptSandbox(options = {}) {
 
   // 沙箱域函数工厂：返回的函数原型链在沙箱域，内部闭包持有宿主 dispatch，
   // 脚本无法触达 dispatch 本身。
-  const dispatchCtor = vm.runInContext(
+  const dispatchCtor: (fn: (args: unknown[]) => unknown) => (...args: unknown[]) => unknown = vm.runInContext(
     '(dispatch) => function (...args) { return dispatch(args) }',
     context,
     { filename: 'lx-sandbox-bridge.js' }
@@ -262,12 +270,12 @@ function createScriptSandbox(options = {}) {
    *   'data'（默认，JSON 桥）/ 'bytes' / 'fn'（返回取消函数等）/ 'promise' /
    *   'promiseBytes' / 'none'，或自定义 (hostValue) => sandboxValue。
    */
-  function wrapFn(hostImpl, ret = 'data') {
+  function wrapFn<A extends unknown[]>(hostImpl: (...args: A) => unknown, ret: Conversion | Converter = 'data'): (...args: unknown[]) => unknown {
     const conv = typeof ret === 'function' ? ret : retConverters[ret]
     return dispatchCtor(function dispatch(args) {
       let result
       try {
-        result = hostImpl.apply(undefined, args)
+        result = hostImpl(...args as A)
       } catch (err) {
         throw sandboxError(err)
       }
@@ -275,10 +283,10 @@ function createScriptSandbox(options = {}) {
     })
   }
 
-  const retConverters = {
+  const retConverters: Record<Conversion, Converter> = {
     data: (v) => toData(v),
     bytes: (v) => toBytes(v),
-    fn: (v) => (typeof v === 'function' ? wrapFn(v) : undefined),
+    fn: (v) => (typeof v === 'function' ? wrapFn((...args: unknown[]) => v(...args)) : undefined),
     promise: (p) => toSandboxPromise(p, toData),
     promiseBytes: (p) => toSandboxPromise(p, toBytes),
     none: () => undefined,
@@ -290,7 +298,7 @@ function createScriptSandbox(options = {}) {
    * 递归转宿主纯数据；沙箱函数保留引用（宿主侧直接调用，调用方负责
    * 把传给它的参数转回沙箱域）。
    */
-  function toHostValue(value, depth = 0) {
+  function toHostValue(value: unknown, depth = 0): unknown {
     if (value === null || value === undefined) return value
     const type = typeof value
     if (type !== 'object' && type !== 'function') return value
@@ -298,18 +306,18 @@ function createScriptSandbox(options = {}) {
     if (value instanceof sandboxUint8Array) return Buffer.from(value)
     if (depth >= 8) return '[MaxDepth]'
     if (Array.isArray(value)) return value.map((item) => toHostValue(item, depth + 1))
-    const out = {}
-    for (const key of Object.keys(value)) {
+    const out: SandboxObject = {}
+    for (const key of Object.keys(value as object)) {
       if (SKIP_HOST_KEYS.has(key)) continue
-      out[key] = toHostValue(value[key], depth + 1)
+      out[key] = toHostValue((value as SandboxObject)[key], depth + 1)
     }
     return out
   }
 
   // ---- TextDecoder 句柄表（宿主实例绝不进沙箱，沙箱只持有数字 id） ----
-  const decoders = new Map()
+  const decoders = new Map<number, HostTextDecoder>()
   let decoderSeq = 1
-  function openDecoder(label) {
+  function openDecoder(label?: string) {
     const id = decoderSeq++
     try {
       decoders.set(id, new HostTextDecoder(label))
@@ -318,14 +326,14 @@ function createScriptSandbox(options = {}) {
     }
     return id
   }
-  function decodeById(id, input) {
+  function decodeById(id: number, input: unknown) {
     const decoder = decoders.get(id)
     if (!decoder) throw new Error('TextDecoder 已失效')
     const bytes =
       input instanceof sandboxUint8Array ? Buffer.from(input) : Buffer.from(String(input), 'binary')
     return decoder.decode(bytes)
   }
-  function encodeUtf8(input) {
+  function encodeUtf8(input: unknown) {
     return Buffer.from(String(input), 'utf8')
   }
 
@@ -340,7 +348,7 @@ function createScriptSandbox(options = {}) {
   )
 
   // ---- console（受限：转发宿主、单条截断） ----
-  function fmtLogArg(value) {
+  function fmtLogArg(value: unknown) {
     if (value === null || value === undefined) return String(value)
     const type = typeof value
     if (type !== 'object') return String(value)
@@ -353,7 +361,7 @@ function createScriptSandbox(options = {}) {
     }
   }
   const consoleObject = vm.runInContext('({})', context)
-  for (const level of ['log', 'debug', 'info', 'warn', 'error']) {
+  for (const level of ['log', 'debug', 'info', 'warn', 'error'] as const) {
     consoleObject[level] = wrapFn(
       (...args) => {
         onLog(level, args.map(fmtLogArg).join(' ').slice(0, MAX_LOG_LENGTH))
@@ -369,9 +377,9 @@ function createScriptSandbox(options = {}) {
   context.console = consoleObject
 
   // ---- 定时器（上限保护，dispose 时统一清理） ----
-  const timers = new Map()
+  const timers = new Map<number, NodeJS.Timeout>()
   let timerSeq = 1
-  function addTimer(fn, delay, repeat) {
+  function addTimer(fn: () => unknown, delay: unknown, repeat: boolean) {
     if (timers.size >= MAX_ACTIVE_TIMERS) throw new Error('沙箱定时器数量超限')
     const safeDelay = Math.max(0, Math.min(Number(delay) || 0, MAX_TIMER_DELAY))
     const id = timerSeq++
@@ -379,7 +387,7 @@ function createScriptSandbox(options = {}) {
       try {
         fn()
       } catch (err) {
-        onLog('error', `定时器回调错误: ${err && err.message ? err.message : String(err)}`)
+        onLog('error', `定时器回调错误: ${errorMessage(err)}`)
       }
     }
     if (repeat) {
@@ -392,33 +400,33 @@ function createScriptSandbox(options = {}) {
     }
     return id
   }
-  function removeTimer(id) {
+  function removeTimer(id: unknown) {
     const handle = timers.get(Number(id))
     if (handle === undefined) return
     clearInterval(handle)
     timers.delete(Number(id))
   }
-  context.setTimeout = wrapFn((fn, delay) => (typeof fn === 'function' ? addTimer(fn, delay, false) : 0), 'data')
+  context.setTimeout = wrapFn((fn, delay) => (typeof fn === 'function' ? addTimer(() => fn(), delay, false) : 0), 'data')
   context.clearTimeout = wrapFn((id) => removeTimer(id), 'none')
-  context.setInterval = wrapFn((fn, delay) => (typeof fn === 'function' ? addTimer(fn, delay, true) : 0), 'data')
+  context.setInterval = wrapFn((fn, delay) => (typeof fn === 'function' ? addTimer(() => fn(), delay, true) : 0), 'data')
   context.clearInterval = wrapFn((id) => removeTimer(id), 'none')
 
   return {
     context,
 
     /** 在沙箱中执行脚本代码（filename 用于报错定位）。 */
-    runScript(code, filename) {
+    runScript(code: string, filename?: string): unknown {
       const script = new vm.Script(String(code), { filename: filename || 'custom-source-script.js' })
       return script.runInContext(context, { timeout: syncTimeout, displayErrors: true })
     },
 
     /** 在沙箱域创建空对象（用于组装返回给脚本的对象树）。 */
-    newObject() {
+    newObject(): SandboxObject {
       return vm.runInContext('({})', context)
     },
 
     /** 设置沙箱全局（value 必须已是沙箱域对象或原始类型）。 */
-    setGlobal(name, value) {
+    setGlobal(name: string, value: unknown) {
       context[name] = value
     },
 
@@ -435,5 +443,3 @@ function createScriptSandbox(options = {}) {
     },
   }
 }
-
-module.exports = { createScriptSandbox, blockedNetworkReason }

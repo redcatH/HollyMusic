@@ -34,6 +34,7 @@
   "exclude": [
     "node_modules",
     "lx-music-desktop-master",
+    "lib/music-core/src",
     "frontend",
     "components",
     "hooks",

@@ -9,6 +9,7 @@ out
 build
 dist
 frontend/dist
+lib/music-core/dist/
 
 # Development
 # .env 不进构建上下文：防止本地构建把开发者的密钥/数据库路径带进 builder 阶段
@@ -66,7 +67,6 @@ logs/
 .turbo
 dist-ssr
 coverage
-lx-env-simulator/
 META-INF/
 .next/
 .pnpm-store/

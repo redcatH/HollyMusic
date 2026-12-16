@@ -1,16 +1,10 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import path from 'node:path'
+import { SourceRunnerClient, buildChildEnv } from '@/lib/music-core/dist/runner-client'
 import { publicRequest } from '@/lib/source-testing/network.cjs'
 import { UPSTREAM_USER_AGENT } from '@/lib/server/download-utils'
 import type { MusicInfo, QualityType, SourceType } from '@/lib/types/music'
 import type { PluginCapability, PluginInput } from '@/lib/platform-plugins'
-
-// Reuse the playback runner's permission flags and environment whitelist, without its shared slots.
-// eslint-disable-next-line @typescript-eslint/no-require-imports
-const { SourceRunnerClient, buildChildEnv } = require('../music-core/runner-client') as {
-  SourceRunnerClient: new (options: { maxOldSpaceMb: number; permissionAllowReadDirs: string[] }) => { resolveExecArgv(): Promise<string[]> }
-  buildChildEnv(): NodeJS.ProcessEnv
-}
 
 export type SourceTestJob =
   | { action: 'inspect'; content: string }
