@@ -42,7 +42,7 @@ function decodeBody(raw: Buffer) {
  * 底层请求函数 - 模仿原项目的 request 函数
  * 关键：自动将响应字符串解析为 JSON
  */
-export const request = (url: string, options: Options, callback: needle.NeedleCallback) => {
+const request = (url: string, options: Options, callback: needle.NeedleCallback) => {
   let data: needle.BodyData | undefined
   if (options.body) {
     data = options.body
@@ -118,7 +118,7 @@ const buildHttpPromise = (url: string, options: Options) => {
  * @param {object} options - 选项
  * @returns {{ promise: Promise<{ statusCode: number, body: unknown }>, cancelHttp: () => void }}
  */
-export const httpFetch = (url: string, options: Options = { method: 'get' }): HttpTask & { promise: Promise<needle.NeedleResponse> } => {
+const httpFetch = (url: string, options: Options = { method: 'get' }): HttpTask & { promise: Promise<needle.NeedleResponse> } => {
   const requestObj = buildHttpPromise(url, options)
 
   // 添加错误处理
@@ -144,8 +144,11 @@ export const httpFetch = (url: string, options: Options = { method: 'get' }): Ht
  * 简化的 httpFetch 包装 - 只返回 body
  * 使搜索模块代码更简洁
  */
-export const simpleFetch = async (url: string, options: Options = {}): Promise<unknown> => {
+const simpleFetch = async (url: string, options: Options = {}): Promise<unknown> => {
   const requestObj = httpFetch(url, options)
   const resp = await requestObj.promise
   return resp.body
 }
+
+// 保持 Node require 和 Webpack 默认导入拿到同一个请求对象。
+export = { request, httpFetch, simpleFetch }

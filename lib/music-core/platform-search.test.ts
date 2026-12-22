@@ -4,45 +4,52 @@ import * as musicSearch from './music-search'
 
 const request = require('./dist/request')
 
+it('Webpack 默认导入与 Node require 共用搜索请求对象', () => {
+  const imported = request.__esModule ? request.default : request
+  expect(imported).toBe(request)
+  expect(imported.simpleFetch).toBeTypeOf('function')
+  expect(imported.httpFetch).toBeTypeOf('function')
+})
+
 beforeEach(() => {
   vi.spyOn(request, 'simpleFetch')
 })
 afterEach(() => vi.restoreAllMocks())
 
 describe('网易单曲搜索', () => {
-  it('使用新接口及分页参数，解析嵌套歌曲信息、音质和总数', async () => {
-    vi.mocked(request.simpleFetch).mockResolvedValue({ code: 200, data: {
-      totalCount: 61,
-      resources: [{ baseInfo: { simpleSongData: {
+  it('使用新接口及分页参数，解析歌曲信息、音质和总数', async () => {
+    vi.mocked(request.simpleFetch).mockResolvedValue({ code: 200, result: {
+      songCount: 61,
+      songs: [{
         id: 123, name: '晴天', ar: [{ name: '周杰伦' }], al: { id: 456, name: '叶惠美', picUrl: 'https://example.com/cover' },
         dt: 269000, privilege: { maxbr: 999000, maxBrLevel: 'hires' },
         hr: { size: 4194304 }, sq: { size: 3145728 }, h: { size: 2097152 }, l: { size: 1048576 },
-      } } }],
+      }],
     } })
     const result = await musicSearch.wy.search('晴天 & live', 2, 30)
     const [url, init] = vi.mocked(request.simpleFetch).mock.calls[0]
-    expect(url).toBe('https://interface.music.163.com/eapi/batch')
+    expect(url).toBe('https://interface.music.163.com/eapi/cloudsearch/pc')
     const params = new URLSearchParams(init.body).get('params')!
     const decipher = createDecipheriv('aes-128-ecb', Buffer.from('e82ckenh8dichen8'), null)
     const decrypted = Buffer.concat([decipher.update(Buffer.from(params, 'hex')), decipher.final()]).toString()
     const [apiPath, body] = decrypted.split('-36cd479b6b5-')
-    expect(apiPath).toBe('/api/search/song/list/page')
-    expect(JSON.parse(body)).toEqual({ keyword: '晴天 & live', needCorrect: '1', channel: 'typing', scene: 'normal', limit: 20, offset: 20, total: false })
+    expect(apiPath).toBe('/api/cloudsearch/pc')
+    expect(JSON.parse(body)).toEqual({ s: '晴天 & live', type: 1, limit: 20, offset: 20, total: true })
     expect(result).toMatchObject({ total: 61, page: 2, allPage: 4, limit: 20, source: 'wy', hasMore: true, nextPage: 3 })
     expect(result.list[0]).toMatchObject({ songmid: '123', name: '晴天', singer: '周杰伦', albumId: 456, interval: '04:29' })
     expect(result.list[0].types.map((type: { type: string }) => type.type)).toEqual(['128k', '320k', 'flac', 'flac24bit'])
   })
 
   it('无搜索结果时正常返回，不重复请求', async () => {
-    vi.mocked(request.simpleFetch).mockResolvedValue({ code: 200, data: { totalCount: 0, resources: [] } })
+    vi.mocked(request.simpleFetch).mockResolvedValue({ code: 200, result: { songCount: 0, songs: [] } })
     expect(await musicSearch.wy.search('没有匹配歌曲')).toMatchObject({ list: [], total: 0, allPage: 0 })
     expect(request.simpleFetch).toHaveBeenCalledTimes(1)
   })
 
   it.each([
     { code: 200 },
-    { code: 200, data: { totalCount: 1, resources: [] } },
-    { code: 200, data: { resources: {} } },
+    { code: 200, result: { songCount: 1, songs: [] } },
+    { code: 200, result: { songs: {} } },
     { code: 503 },
   ])('上游异常不能伪装为空结果，最多请求三次：%j', async body => {
     vi.mocked(request.simpleFetch).mockResolvedValue(body)
@@ -84,8 +91,8 @@ describe('酷狗单曲搜索', () => {
 })
 
 it('网易尊重上游结束标记，同时保持 Subsonic 的小页大小', async () => {
-  vi.mocked(request.simpleFetch).mockResolvedValue({ code: 200, data: { totalCount: 100, hasMore: false,
-    resources: [{ baseInfo: { simpleSongData: { id: 1, name: '歌曲' } } }],
+  vi.mocked(request.simpleFetch).mockResolvedValue({ code: 200, result: { songCount: 100, hasMore: false,
+    songs: [{ id: 1, name: '歌曲' }],
   } })
   expect(await musicSearch.wy.search('测试', 2, 10)).toMatchObject({ limit: 10, hasMore: false, nextPage: null })
 })
@@ -98,8 +105,8 @@ it('网易连续页偏移量覆盖每首歌，不因请求 30 条而跳过 10 �
     const decoded = Buffer.concat([decipher.update(Buffer.from(params, 'hex')), decipher.final()]).toString()
     const body = JSON.parse(decoded.split('-36cd479b6b5-')[1])
     offsets.push(body.offset)
-    return { code: 200, data: { totalCount: 45, hasMore: body.offset + body.limit < 45,
-      resources: Array.from({ length: Math.min(body.limit, 45 - body.offset) }, (_, i) => ({ baseInfo: { simpleSongData: { id: body.offset + i + 1, name: '歌曲' } } })),
+    return { code: 200, result: { songCount: 45, hasMore: body.offset + body.limit < 45,
+      songs: Array.from({ length: Math.min(body.limit, 45 - body.offset) }, (_, i) => ({ id: body.offset + i + 1, name: '歌曲' })),
     } }
   })
   const songs = []
@@ -126,10 +133,10 @@ it('酷狗尾页缺失不能被误判为已经加载全部', async () => {
 })
 
 it('网易缺少大小时保持原始 null，且兼容入口与 TS 适配器共用分页规则', async () => {
-  vi.mocked(request.simpleFetch).mockResolvedValue({ code: 200, data: {
-    totalCount: 1, resources: [{ baseInfo: { simpleSongData: {
+  vi.mocked(request.simpleFetch).mockResolvedValue({ code: 200, result: {
+    songCount: 1, songs: [{
       id: 88, name: 'sample', privilege: { maxbr: 320000 },
-    } } }],
+    }],
   } })
   const { search } = musicSearch
   const result = await search('wy', 'sample')
