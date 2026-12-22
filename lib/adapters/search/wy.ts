@@ -21,7 +21,7 @@ interface NeteaseSong {
   db?: AudioSize
 }
 
-type ResponseBody = { code: number; data?: { totalCount: number; hasMore?: boolean; resources?: { baseInfo?: { simpleSongData?: NeteaseSong } }[] } }
+type ResponseBody = { code: number; result?: { songCount: number; hasMore?: boolean; songs?: NeteaseSong[] } }
 
 export const wy = {
   async search(keyword: string, page = 1, limit = 30, retryNum = 0): Promise<SearchResult> {
@@ -30,22 +30,19 @@ export const wy = {
       throw new Error('搜索失败: 已达到最大重试次数')
     }
 
-    // 参考 src/renderer/utils/musicSdk/wy/musicSearch.js
-    const apiPath = '/api/search/song/list/page'
+    const apiPath = '/api/cloudsearch/pc'
     const body = {
-      keyword,
-      needCorrect: '1',
-      channel: 'typing',
-      scene: 'normal',
+      s: keyword,
+      type: 1,
       limit,
-      total: page === 1,
+      total: true,
       offset: limit * (page - 1),
     }
 
     const formObj = eapi(apiPath, body)
     const formStr = new URLSearchParams(formObj).toString()
 
-    const result = await request.simpleFetch('https://interface.music.163.com/eapi/batch', {
+    const response = await request.simpleFetch('https://interface.music.163.com/eapi/cloudsearch/pc', {
       method: 'post',
       body: formStr,
       headers: {
@@ -56,18 +53,19 @@ export const wy = {
       },
     }) as ResponseBody | null
 
-    if (!result || result.code !== 200 || !result.data || !Array.isArray(result.data.resources ?? [])) {
+    const result = response?.result
+    if (response?.code !== 200 || !result || !Number.isSafeInteger(result.songCount)
+      || result.songCount < 0 || !Array.isArray(result.songs ?? [])) {
       return this.search(keyword, page, limit, retryNum + 1)
     }
 
-    const rawList: { baseInfo?: { simpleSongData?: NeteaseSong } }[] = result.data.resources || []
-    if (!rawList.length && Number(result.data.totalCount) > limit * (page - 1)) {
+    const rawList = result.songs || []
+    if (!rawList.length && result.songCount > limit * (page - 1)) {
       return this.search(keyword, page, limit, retryNum + 1)
     }
     const list: MusicInfo[] = []
 
-    for (const resource of rawList) {
-      const item = resource.baseInfo?.simpleSongData
+    for (const item of rawList) {
       if (!item?.id || !item.name) throw new Error('网易搜索响应缺少歌曲信息')
       const types: QualityInfo[] = []
       const _types: MusicInfo['_types'] = {}
@@ -122,7 +120,7 @@ export const wy = {
       })
     }
 
-    const total = Number(result.data.totalCount) || 0
+    const total = result.songCount
     const allPage = Math.ceil(total / limit)
 
     return {
@@ -133,7 +131,7 @@ export const wy = {
       limit,
       source: 'wy',
       ...pagination(total, page, limit, rawList.length,
-        typeof result.data.hasMore === 'boolean' ? result.data.hasMore : page * limit < total),
+        typeof result.hasMore === 'boolean' ? result.hasMore : page * limit < total),
     }
   },
 }

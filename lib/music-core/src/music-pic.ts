@@ -11,7 +11,7 @@
  * 统一返回图片 URL 字符串（http/https）或 null
  */
 
-import { simpleFetch } from './request'
+import request from './request'
 
 interface PictureInfo {
   source?: string
@@ -62,7 +62,7 @@ function txPic(musicInfo: PictureInfo) {
 async function kwPic(musicInfo: PictureInfo) {
   if (!musicInfo.songmid) return null
   const url = `http://artistpicserver.kuwo.cn/pic.web?corp=kuwo&type=rid_pic&pictype=500&size=500&rid=${musicInfo.songmid}`
-  const body = await simpleFetch(url, { method: 'get' })
+  const body = await request.simpleFetch(url, { method: 'get' })
   if (typeof body === 'string' && /^http/.test(body.trim())) return body.trim()
   return null
 }
@@ -74,7 +74,7 @@ async function kwPic(musicInfo: PictureInfo) {
 // ============================================================
 async function kgPic(musicInfo: PictureInfo) {
   if (!musicInfo.songmid || (!musicInfo.hash && !musicInfo.albumId)) return null
-  const body = await simpleFetch('http://media.store.kugou.com/v1/get_res_privilege', {
+  const body = await request.simpleFetch('http://media.store.kugou.com/v1/get_res_privilege', {
     method: 'post',
     json: true,
     body: {
