@@ -6,7 +6,7 @@ import { promisify } from 'node:util'
 import { NextRequest } from 'next/server'
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import type { AuthResult } from './auth'
-import type { PrismaClient } from './generated/prisma'
+import type { PrismaClient } from '@prisma/client'
 import type { DiscoverySource } from './services/discovery-service'
 import type { Song } from './types/music'
 
@@ -14,8 +14,8 @@ const { database, getDetail } = vi.hoisted(() => ({
   database: { client: null as PrismaClient | null },
   getDetail: vi.fn(),
 }))
-vi.mock('./generated/prisma', async importOriginal => {
-  const actual = await importOriginal<typeof import('./generated/prisma')>()
+vi.mock('@prisma/client', async importOriginal => {
+  const actual = await importOriginal<typeof import('@prisma/client')>()
   return { ...actual, PrismaClient: class { constructor() { return database.client! } } }
 })
 vi.mock('./services/discovery-service', async importOriginal => ({
@@ -46,7 +46,7 @@ beforeAll(async () => {
   await promisify(execFile)(process.execPath, [
     path.resolve('node_modules/prisma/build/index.js'), 'migrate', 'deploy', '--schema', 'prisma/schema.prisma',
   ], { env: { ...process.env, DATABASE_URL: url } })
-  const actual = await vi.importActual<typeof import('./generated/prisma')>('./generated/prisma')
+  const actual = await vi.importActual<typeof import('@prisma/client')>('@prisma/client')
   database.client = new actual.PrismaClient({ datasourceUrl: url })
   handlers = await import('./subsonic-playlist')
   metadata = await import('./subsonic-metadata')

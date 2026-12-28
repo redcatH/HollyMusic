@@ -3,7 +3,7 @@
 
 generator client {
   provider      = "prisma-client-js"
-  output        = "../lib/generated/prisma"
+  // 使用默认 @prisma/client 路径，避免 Windows 跨盘构建时 Next.js 追踪整个用户目录。
   // native 覆盖本地开发环境；Docker Debian 12 分别使用 AMD64 / ARM64 的 OpenSSL 3 引擎。
   // 缺少 linux target 时，容器内会报 dlopen failed: cannot find libquery_engine-*.so.node
   binaryTargets = ["native", "debian-openssl-3.0.x", "linux-arm64-openssl-3.0.x"]

@@ -1,6 +1,6 @@
 import type { NextRequest } from 'next/server'
 import type { AuthResult } from './auth'
-import { PrismaClient, type FavoritePlaylist } from './generated/prisma'
+import { PrismaClient, type FavoritePlaylist } from '@prisma/client'
 import { logger } from './logger'
 import { respond, subsonicError, type SubsonicPlaylistNode, type SubsonicSongNode } from './subsonic'
 import { resolveSubsonicMediaMeta } from './subsonic-media'

@@ -16,7 +16,7 @@ const { favoriteCreate, favoriteDeleteMany, prismaTransaction } = vi.hoisted(() 
   prismaTransaction: vi.fn(),
 }))
 
-vi.mock('./generated/prisma', () => ({
+vi.mock('@prisma/client', () => ({
   PrismaClient: class {
     favorite = { create: favoriteCreate, deleteMany: favoriteDeleteMany }
     $transaction = prismaTransaction

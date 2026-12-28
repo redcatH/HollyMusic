@@ -3,7 +3,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, 
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { PrismaClient } from '../generated/prisma'
+import { PrismaClient } from '@prisma/client'
 
 const fixtureRoot = mkdtempSync(path.join(tmpdir(), 'holly-setup-'))
 const databaseUrl = `file:${path.join(fixtureRoot, 'current.db').replace(/\\/g, '/')}`

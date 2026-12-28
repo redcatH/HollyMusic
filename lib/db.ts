@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import crypto from 'crypto'
-import { PrismaClient, Prisma } from './generated/prisma'
+import { PrismaClient, Prisma } from '@prisma/client'
 import { logger } from './logger'
 import type { MusicInfo } from './types/music'
 

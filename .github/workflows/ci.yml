@@ -68,6 +68,30 @@ jobs:
           if-no-files-found: ignore
           retention-days: 1
 
+  windows-webpack:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    env:
+      DATABASE_URL: file:./prisma/data/music.db
+      AUTH_SECRET: ci-dummy-secret-not-for-production
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+          cache-dependency-path: '**/pnpm-lock.yaml'
+      - name: Install dependencies and generate Prisma Client
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm -C frontend install --frozen-lockfile
+          pnpm prisma:generate
+      - name: Build Webpack standalone with the runner's native user profile
+        run: pnpm build --webpack
+      - name: Verify standalone Prisma and SQLite
+        run: pnpm test:listener
+
   docker:
     strategy:
       fail-fast: false
@@ -115,12 +139,13 @@ jobs:
   # 保持现有 required check 名称；失败、取消或意外跳过均不能放行。
   check:
     if: always()
-    needs: [quality, docker]
+    needs: [quality, windows-webpack, docker]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
       - name: Require every gate
         env:
           QUALITY_RESULT: ${{ needs.quality.result }}
+          WINDOWS_RESULT: ${{ needs.windows-webpack.result }}
           DOCKER_RESULT: ${{ needs.docker.result }}
-        run: test "$QUALITY_RESULT" = success && test "$DOCKER_RESULT" = success
+        run: test "$QUALITY_RESULT" = success && test "$WINDOWS_RESULT" = success && test "$DOCKER_RESULT" = success

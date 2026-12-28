@@ -1,4 +1,4 @@
-import type { Prisma } from '@/lib/generated/prisma'
+import type { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/db'
 import { DEFAULT_SITE_SETTINGS, parseSiteSettings } from '@/lib/site-settings'
 import { parseTestSamples, type TestSamples } from '@/lib/source-testing/types'

@@ -6,7 +6,7 @@
  */
 
 import { NextRequest } from 'next/server'
-import { PrismaClient } from '../generated/prisma'
+import { PrismaClient } from '@prisma/client'
 import { verifyAccess } from './device-session'
 import { verifySession } from './auth'
 import { logger } from '../logger'

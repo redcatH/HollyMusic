@@ -6,7 +6,7 @@ const { findUnique, create, update } = vi.hoisted(() => ({
   update: vi.fn(),
 }))
 
-vi.mock('./generated/prisma', () => ({
+vi.mock('@prisma/client', () => ({
   PrismaClient: class {
     musicInfo = { findUnique, create, update }
   },

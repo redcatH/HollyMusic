@@ -7,7 +7,7 @@ const { findMany, findUnique, findFavoriteMany } = vi.hoisted(() => ({
   findFavoriteMany: vi.fn(),
 }))
 
-vi.mock('./generated/prisma', () => ({
+vi.mock('@prisma/client', () => ({
   PrismaClient: class {
     playlist = { findMany, findUnique }
     favorite = { findMany: findFavoriteMany }

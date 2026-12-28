@@ -5,7 +5,7 @@
  * 权限模型与 subsonic 一致：自己创建的 + 公开的 + 被授权的可访问；写操作仅 owner。
  */
 
-import { PrismaClient, Prisma } from '../generated/prisma'
+import { PrismaClient, Prisma } from '@prisma/client'
 import { logger } from '../logger'
 import type { MusicInfo, PlaylistDetail, PlaylistEntryItem, PlaylistSummary } from '@/lib/contracts'
 

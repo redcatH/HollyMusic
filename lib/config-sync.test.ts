@@ -19,7 +19,7 @@ const logger = vi.hoisted(() => ({
 }))
 
 vi.mock('fs', () => ({ existsSync, readFileSync }))
-vi.mock('./generated/prisma', () => ({
+vi.mock('@prisma/client', () => ({
   PrismaClient: class MockPrismaClient {
     user = user
   },

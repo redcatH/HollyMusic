@@ -1,4 +1,4 @@
-import type { PrismaClient } from '@/lib/generated/prisma'
+import type { PrismaClient } from '@prisma/client'
 import { prisma } from '@/lib/db'
 import { DEFAULT_PLAYBACK_SETTINGS, DEFAULT_SITE_SETTINGS, parseSiteSettings, parseAdminSiteSettings, type AdminSiteSettings } from '@/lib/site-settings'
 import { type SettingDatabase, getSystemSetting, setSystemSetting } from './system-settings'

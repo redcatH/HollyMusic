@@ -1,7 +1,7 @@
 import { NextRequest } from 'next/server'
 import { respond, subsonicError, TEXT_KEY, type SubsonicPayload } from './subsonic'
 import { type AuthResult } from './auth'
-import { PrismaClient } from './generated/prisma'
+import { PrismaClient } from '@prisma/client'
 import { resolveMusicInfoById } from './db'
 import { reportPlay } from './services/history-service'
 import { logger } from './logger'

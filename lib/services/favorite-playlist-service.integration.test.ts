@@ -4,12 +4,12 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest'
-import type { PrismaClient } from '../generated/prisma'
+import type { PrismaClient } from '@prisma/client'
 import type { FavoritePlaylistInput } from '../api/favorite-playlists'
 
 const database = vi.hoisted(() => ({ client: null as PrismaClient | null }))
-vi.mock('@/lib/generated/prisma', async importOriginal => {
-  const actual = await importOriginal<typeof import('../generated/prisma')>()
+vi.mock('@prisma/client', async importOriginal => {
+  const actual = await importOriginal<typeof import('@prisma/client')>()
   return { ...actual, PrismaClient: class { constructor() { return database.client! } } }
 })
 
@@ -30,7 +30,7 @@ beforeAll(async () => {
   await promisify(execFile)(process.execPath, [
     path.resolve('node_modules/prisma/build/index.js'), 'migrate', 'deploy', '--schema', 'prisma/schema.prisma',
   ], { env: { ...process.env, DATABASE_URL: url } })
-  const actual = await vi.importActual<typeof import('../generated/prisma')>('../generated/prisma')
+  const actual = await vi.importActual<typeof import('@prisma/client')>('@prisma/client')
   database.client = new actual.PrismaClient({ datasourceUrl: url })
   service = await import('./favorite-playlist-service')
 }, 30000)
