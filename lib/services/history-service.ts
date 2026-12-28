@@ -14,7 +14,7 @@
  *   保证数据库行数可控、查询性能稳定。
  */
 
-import { PrismaClient } from '../generated/prisma'
+import { PrismaClient } from '@prisma/client'
 import * as dbAPI from '../db'
 import { getStorageSongmidForMusicInfo } from '../db'
 import { logger } from '../logger'

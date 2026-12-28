@@ -4,12 +4,12 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { PrismaClient } from '../generated/prisma'
+import type { PrismaClient } from '@prisma/client'
 
 // 真实 SQLite 临时库，隔离用户数据库；service 与断言共用此客户端。
 const database = vi.hoisted(() => ({ client: null as PrismaClient | null }))
-vi.mock('../generated/prisma', async importOriginal => {
-  const actual = await importOriginal<typeof import('../generated/prisma')>()
+vi.mock('@prisma/client', async importOriginal => {
+  const actual = await importOriginal<typeof import('@prisma/client')>()
   return {
     ...actual,
     PrismaClient: class {
@@ -34,7 +34,7 @@ beforeAll(async () => {
     path.resolve('node_modules/prisma/build/index.js'),
     'db', 'push', '--schema', 'prisma/schema.prisma', '--skip-generate',
   ], { env: { ...process.env, DATABASE_URL: url } })
-  const actual = await vi.importActual<typeof import('../generated/prisma')>('../generated/prisma')
+  const actual = await vi.importActual<typeof import('@prisma/client')>('@prisma/client')
   database.client = new actual.PrismaClient({ datasourceUrl: url })
   service = await import('./playlist-service')
 }, 30000)

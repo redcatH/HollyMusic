@@ -5,11 +5,11 @@ import path from 'node:path'
 import { promisify } from 'node:util'
 import { NextRequest } from 'next/server'
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest'
-import type { PrismaClient } from '@/lib/generated/prisma'
+import type { PrismaClient } from '@prisma/client'
 
 const database = vi.hoisted(() => ({ client: null as PrismaClient | null }))
-vi.mock('@/lib/generated/prisma', async importOriginal => {
-  const actual = await importOriginal<typeof import('@/lib/generated/prisma')>()
+vi.mock('@prisma/client', async importOriginal => {
+  const actual = await importOriginal<typeof import('@prisma/client')>()
   return { ...actual, PrismaClient: class { constructor() { return database.client! } } }
 })
 vi.mock('@/lib/services/user-context', () => ({
@@ -31,7 +31,7 @@ beforeAll(async () => {
   await promisify(execFile)(process.execPath, [
     path.resolve('node_modules/prisma/build/index.js'), 'migrate', 'deploy', '--schema', 'prisma/schema.prisma',
   ], { env: { ...process.env, DATABASE_URL: url } })
-  const actual = await vi.importActual<typeof import('@/lib/generated/prisma')>('@/lib/generated/prisma')
+  const actual = await vi.importActual<typeof import('@prisma/client')>('@prisma/client')
   database.client = new actual.PrismaClient({ datasourceUrl: url })
   remove = (await import('./route')).DELETE
   clear = (await import('../route')).DELETE

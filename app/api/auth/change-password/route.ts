@@ -19,7 +19,7 @@ import { createSuccessResponse, createErrorResponse, ErrorCodes } from '@/lib/ap
 import { requireUser } from '@/lib/services/user-context'
 import { createSessionCookies } from '@/lib/services/auth'
 import { logger } from '@/lib/logger'
-import { PrismaClient } from '@/lib/generated/prisma'
+import { PrismaClient } from '@prisma/client'
 
 const prisma = new PrismaClient()
 

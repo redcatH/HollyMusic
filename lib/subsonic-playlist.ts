@@ -2,7 +2,7 @@ import { NextRequest } from 'next/server'
 import { respond, subsonicError, type SubsonicPlaylistNode } from './subsonic'
 import { resolveSubsonicMediaMeta, toDurationSeconds } from './subsonic-media'
 import { type AuthResult } from './auth'
-import { PrismaClient, Prisma } from './generated/prisma'
+import { PrismaClient, Prisma } from '@prisma/client'
 import { logger } from './logger'
 import {
     handleDeleteFavoritePlaylist, handleGetFavoritePlaylist, isFavoritePlaylistId,

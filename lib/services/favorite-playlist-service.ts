@@ -1,4 +1,4 @@
-import { PrismaClient, type FavoritePlaylist as FavoritePlaylistRecord } from '@/lib/generated/prisma'
+import { PrismaClient, type FavoritePlaylist as FavoritePlaylistRecord } from '@prisma/client'
 import type { DiscoverySource, FavoritePlaylist, FavoritePlaylistInput } from '@/lib/contracts'
 
 const prisma = new PrismaClient()

@@ -1,7 +1,7 @@
 import { createHmac, randomBytes, randomUUID } from 'node:crypto'
 import { SignJWT, jwtVerify } from 'jose'
 import { prisma } from '@/lib/db'
-import type { DeviceSession } from '@/lib/generated/prisma'
+import type { DeviceSession } from '@prisma/client'
 import type { DeviceTokens } from '@/lib/contracts'
 import { getAuthSecret } from './auth'
 

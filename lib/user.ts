@@ -1,4 +1,4 @@
-import { PrismaClient } from './generated/prisma'
+import { PrismaClient } from '@prisma/client'
 import type { NextRequest } from 'next/server'
 
 const prisma = new PrismaClient()

@@ -6,7 +6,7 @@ const { resolveMusicInfoById, reportPlay } = vi.hoisted(() => ({
   reportPlay: vi.fn(),
 }))
 
-vi.mock('./generated/prisma', () => ({
+vi.mock('@prisma/client', () => ({
   PrismaClient: class {},
 }))
 vi.mock('./db', () => ({ resolveMusicInfoById }))

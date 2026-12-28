@@ -39,7 +39,7 @@ const dbUser = {
   update: vi.fn(),
 }
 
-vi.mock('@/lib/generated/prisma', () => ({
+vi.mock('@prisma/client', () => ({
   PrismaClient: class MockPrismaClient {
     user = dbUser
   },

@@ -36,7 +36,7 @@ WORKDIR /app
 # 复制源码
 COPY . .
 
-# 生成 Prisma Client（前端 tsconfig 通过 ../lib 引用了 lib/generated/prisma，
+# 生成 Prisma Client（前端 tsconfig 通过 ../lib 引用了 @prisma/client，
 # 缺失会导致 TS2307 + 连锁 TS7006 隐式 any 错误）
 RUN pnpm prisma generate
 
@@ -109,8 +109,8 @@ COPY --from=backend-builder /app/.next/standalone ./
 COPY --from=backend-builder /app/.next/static ./.next/static
 
 # ---------- Prisma 相关（双保险，防止追踪漏文件） ----------
-# 客户端 + 查询引擎二进制（自定义 output 路径 lib/generated/prisma，.node 不是 JS import 可能被漏）
-COPY --from=backend-builder /app/lib/generated/prisma ./lib/generated/prisma
+# 显式复制生成的客户端和查询引擎，确保两个架构的镜像都包含所需的 .node 文件。
+COPY --from=backend-builder /app/node_modules/.prisma/client ./node_modules/.prisma/client
 # schema + migrations（容器启动时 prisma migrate deploy 需要）
 COPY --from=backend-builder /app/prisma ./prisma
 

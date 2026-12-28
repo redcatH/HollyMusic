@@ -6,12 +6,12 @@ import path from 'node:path'
 import { promisify } from 'node:util'
 import { NextRequest } from 'next/server'
 import { afterAll, beforeAll, expect, it, vi } from 'vitest'
-import type { PrismaClient } from '@/lib/generated/prisma'
+import type { PrismaClient } from '@prisma/client'
 import type { PluginImportResult } from '@/lib/platform-plugin-admin'
 
 const database = vi.hoisted(() => ({ client: null as PrismaClient | null }))
-vi.mock('@/lib/generated/prisma', async importOriginal => ({
-  ...await importOriginal<typeof import('@/lib/generated/prisma')>(),
+vi.mock('@prisma/client', async importOriginal => ({
+  ...await importOriginal<typeof import('@prisma/client')>(),
   PrismaClient: class { constructor() { return database.client! } },
 }))
 vi.mock('@/lib/services/user-context', async importOriginal => ({
@@ -31,7 +31,7 @@ beforeAll(async () => {
   const url = `file:${dbPath.replaceAll(path.sep, '/')}`
   await promisify(execFile)(process.execPath, [path.resolve('node_modules/prisma/build/index.js'), 'migrate', 'deploy'],
     { env: { ...process.env, DATABASE_URL: url } })
-  const actual = await vi.importActual<typeof import('@/lib/generated/prisma')>('@/lib/generated/prisma')
+  const actual = await vi.importActual<typeof import('@prisma/client')>('@prisma/client')
   database.client = new actual.PrismaClient({ datasourceUrl: url })
   admin = await import('./platform-plugin-service')
   catalog = await import('./platform-catalog')

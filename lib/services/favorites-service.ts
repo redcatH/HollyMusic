@@ -7,7 +7,7 @@
  * song id 统一为 source-{存储songmid}，与 db.resolveMusicInfoById 的解析口径一致。
  */
 
-import { Prisma, PrismaClient, type Favorite } from '../generated/prisma'
+import { Prisma, PrismaClient, type Favorite } from '@prisma/client'
 import { starItems, unstarItems, listFavorites } from '../favorites'
 import { getStorageSongmidForMusicInfo } from '../db'
 import { logger } from '../logger'

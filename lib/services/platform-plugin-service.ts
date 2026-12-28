@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { prisma } from '@/lib/db'
-import type { Prisma } from '@/lib/generated/prisma'
+import type { Prisma } from '@prisma/client'
 import { MAX_PLUGIN_BYTES, isCapability, isPlatformId, platformCapabilityKey, type PluginManifest, type PluginSelection, type PluginInput } from '@/lib/platform-plugins'
 import type { PluginAdminView, PluginChangeView, PluginDeletionView, PluginImportResult, PluginRevisionView, PluginTestResult } from '@/lib/platform-plugin-admin'
 import { parseCatalogPage, parseManifest, PluginError, record, safeId } from '@/lib/server/platform-plugin-contract'

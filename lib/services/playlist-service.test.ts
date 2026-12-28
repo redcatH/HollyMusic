@@ -22,7 +22,7 @@ const m = vi.hoisted(() => ({
   transaction: vi.fn(),
 }))
 
-vi.mock('../generated/prisma', () => ({
+vi.mock('@prisma/client', () => ({
   PrismaClient: class {
     playlist = { findUnique: m.playlistFindUnique, update: m.playlistUpdate }
     playlistEntry = {

@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'fs'
 import { resolve } from 'path'
 import crypto from 'crypto'
-import { PrismaClient } from './generated/prisma'
+import { PrismaClient } from '@prisma/client'
 import { logger } from '@/lib/logger'
 
 const prisma = new PrismaClient()

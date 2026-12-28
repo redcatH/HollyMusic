@@ -9,7 +9,7 @@
  * 密码仍以明文存于 User.subsonicSecret（与 Subsonic t 校验兼容），不在此处做哈希。
  */
 
-import { PrismaClient } from '../generated/prisma'
+import { PrismaClient } from '@prisma/client'
 import { logger } from '../logger'
 import { ONLINE_TTL_MS } from '../user'
 
