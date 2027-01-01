@@ -11,7 +11,7 @@
     "test:watch": "vitest"
   },
   "dependencies": {
-    "axios": "^1.22.0",
+    "axios": "^1.23.0",
     "big-integer": "^1.6.52",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
@@ -20,13 +20,13 @@
     "framer-motion": "^11.18.2",
     "he": "^1.2.0",
     "lucide-react": "^0.577.0",
-    "qs": "^6.17.1",
+    "qs": "^6.17.2",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "react-router-dom": "^7.18.5",
     "react-use": "^17.6.1",
     "react-window": "^1.8.11",
-    "tailwind-merge": "^3.7.0",
+    "tailwind-merge": "^3.7.3",
     "zustand": "^4.5.7"
   },
   "devDependencies": {
